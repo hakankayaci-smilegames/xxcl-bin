@@ -415,6 +415,19 @@ ApuDspCore::StepResult ApuDspCore::step() {
         return StepResult::executed;
     }
 
+    // MOVEC between M0-M7. W selects the direction between the two fields.
+    constexpr uint32_t movec_modifier_pair_mask = 0x00FF78F8;
+    if ((instruction & movec_modifier_pair_mask) == 0x000460A0) {
+        const uint32_t control_modifier = instruction & 7;
+        const uint32_t register_modifier = (instruction >> 8) & 7;
+        const bool write_control = (instruction & (1u << 15)) != 0;
+        const uint32_t source = write_control ? register_modifier : control_modifier;
+        const uint32_t destination = write_control ? control_modifier : register_modifier;
+        registers_[32 + destination] = registers_[32 + source] & 0xFFFF;
+        advance_program_counter(program_counter_ + 1);
+        return StepResult::executed;
+    }
+
     // MOVEP X/Y:$pp <-> DSP register. The observed GP firmware uses this form
     // to program DMA start/next-block registers from its internal state.
     constexpr uint32_t movep_register_mask = 0x00FE40C0;
