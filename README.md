@@ -1,4 +1,4 @@
-# XXCL — Xbox Compatibility Layer
+# XXCL — Xbox XBE Compatibility Layer
 
 [![CI](https://github.com/hakankayaci-smilegames/xxcl-bin/actions/workflows/ci.yml/badge.svg)](https://github.com/hakankayaci-smilegames/xxcl-bin/actions/workflows/ci.yml)
 
