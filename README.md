@@ -54,6 +54,14 @@ python3 xbe-inspect/tests/first_frame.py --write xbe-inspect/build/night-watch.x
 
 ### Run a game you own
 
+Quick launch (automatically selects the DVD directory and creates a fresh temporary HDD, retained after exit):
+
+```bash
+./xxcl --play "/path/to/game/default.xbe"
+```
+
+For explicit paths or persistent saves, use the original command below.
+
 ```bash
 XBE="/path/to/game/default.xbe"
 ./xxcl "$XBE" --run --dvd-root "$(dirname "$XBE")" --hdd-root "$(mktemp -d)"
