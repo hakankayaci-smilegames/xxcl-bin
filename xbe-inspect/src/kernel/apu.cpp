@@ -232,10 +232,6 @@ size_t apu_process_mmio_writes(size_t max_writes) {
 
 size_t apu_run_gp_dsp(uint32_t instruction_budget) {
     static bool reported_run_state = false;
-    static const bool trace_faults = [] {
-        const char* setting = std::getenv("XXCL_TRACE_DSP");
-        return setting && std::strcmp(setting, "1") == 0;
-    }();
     const bool trace = std::getenv("XXCL_TRACE_APU") != nullptr;
     if (trace && !reported_run_state &&
         (gp_reset_value & (gp_reset_bit | gp_dsp_reset_bit)) ==
@@ -254,14 +250,12 @@ size_t apu_run_gp_dsp(uint32_t instruction_budget) {
         const ApuDspCore::StepResult result = gp_dsp.step();
         if (result != ApuDspCore::StepResult::executed) {
             const uint32_t instruction = gp_dsp.program_word(pc);
-            // Permit fault-only diagnostics without enabling MMIO or DMA tracing.
-            if ((trace || trace_faults) &&
+            if (std::getenv("XXCL_TRACE_APU") &&
                 (pc != last_reported_dsp_fault_pc ||
                  instruction != last_reported_dsp_fault_instruction)) {
                 std::fprintf(stderr,
-                             "[APU DSP GP] stopped result=%u PC=0x%03X P=0x%06X next=%06X/%06X\n",
-                             static_cast<unsigned>(result), pc, instruction,
-                             gp_dsp.program_word(pc + 1), gp_dsp.program_word(pc + 2));
+                             "[APU DSP GP] stopped result=%u PC=0x%03X P=0x%06X\n",
+                             static_cast<unsigned>(result), pc, instruction);
                 last_reported_dsp_fault_pc = pc;
                 last_reported_dsp_fault_instruction = instruction;
             }

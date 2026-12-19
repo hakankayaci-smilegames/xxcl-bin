@@ -1,9 +1,5 @@
 # XXCL geliştirme durumu
 
-## 19 Aralık 2026
-
-GP DSP için doğrudan yazmaç kullanan BRSET/BRCLR ve BSET/BCLR biçimlerine kısmi destek eklendi. Önceki oyun izinde PC 0x176 konumuna kadar ilerledi. Yeni BSET desteği sentetik testte doğrulandı. Gerçek oyunda bu noktadan sonraki ilerleme ve siyah ekranın nedeni henüz doğrulanmadı. Ses çıkışı yok.
-
 ## 18 Aralık 2026
 
 İlk gerçek oyun görüntüsüne ulaşıldı. *Sega GT 2002* Avrupa sürümü, çıkarılmış DVD dizini ve boş geçici HDD ile başlatıldı. SEGA, WOW Entertainment, Sofdec/ADX ekranları, hareketli giriş videosu ve **PRESS START BUTTON** başlık ekranı görüldü. Oyun video dosyasını kendi okuyor ve çözüyor. XXCL oyunun GPU komutlarını yürütüyor.

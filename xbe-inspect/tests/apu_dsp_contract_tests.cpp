@@ -456,63 +456,6 @@ int main() {
         movep_absolute_core.program_counter() != 2 ||
         movep_absolute_core.peripheral_word(false, 0x32) != 0xFFFFFF) return 15;
 
-    // Register-direct bit branches use the opcode PC, not the extension PC.
-    // Reuse an existing core: each DSP has two large data-memory arrays.
-    auto check_branch = [&](uint32_t move, uint32_t value, uint32_t opcode,
-                            uint32_t offset, uint32_t expected_pc, Step expected_result) {
-        words[0] = move;
-        words[1] = value;
-        words[2] = opcode;
-        words[3] = offset;
-        if (!compare_core.bootstrap(table_physical, 1) || compare_core.step() != Step::executed ||
-            compare_core.program_counter() != 2) return false;
-        const auto source = (opcode >> 8) & 63;
-        const auto before = compare_core.register_word(source);
-        const auto status = compare_core.register_word(57);
-        return compare_core.step() == expected_result &&
-               compare_core.program_counter() == expected_pc &&
-               compare_core.register_word(source) == before &&
-               compare_core.register_word(57) == status;
-    };
-    if (!check_branch(0x44F400, 1, 0x0CC4A0, 5, 7, Step::executed) ||
-        !check_branch(0x44F400, 2, 0x0CC4A0, 5, 4, Step::executed) ||
-        !check_branch(0x46F400, 0, 0x0CC697, 0xFFFFFE, 0, Step::executed) ||
-        !check_branch(0x46F400, 0x800000, 0x0CC697, 5, 4, Step::executed)) return 181;
-    if (!check_branch(0x44F400, 1, 0x0CC4B8, 5, 2, Step::unsupported_instruction) ||
-        !check_branch(0x44F400, 1, 0x0CC080, 5, 2, Step::unsupported_instruction)) return 182;
-
-    // A register branch followed by BSET and two short-displacement moves.
-    // X0 initially holds an even value, so BRSET falls through both words.
-    words[0] = 0x44F400; words[1] = 0x123456; // MOVE #$123456,X0
-    words[2] = 0x200013;                    // CLR A, SR = $14
-    words[3] = 0x0CC4A0; words[4] = 5;     // BRSET #0,X0,+5
-    words[5] = 0x0AC460;                    // BSET #0,X0
-    words[6] = 0x021584;                    // MOVE X0,X:(R5+4)
-    words[7] = 0x0215D4;                    // MOVE X:(R5+5),X0
-    if (!compare_core.bootstrap(table_physical, 1) ||
-        compare_core.step() != Step::executed || compare_core.step() != Step::executed ||
-        compare_core.step() != Step::executed || compare_core.program_counter() != 5 ||
-        compare_core.step() != Step::executed || compare_core.program_counter() != 6 ||
-        compare_core.register_word(4) != 0x123457 || compare_core.register_word(57) != 0x14 ||
-        compare_core.step() != Step::executed || compare_core.data_word(false, 4) != 0x123457 ||
-        compare_core.step() != Step::executed || compare_core.program_counter() != 8) return 183;
-
-    // Carry always receives the old bit, even if the write changes nothing.
-    words[0] = 0x200013;
-    words[1] = words[2] = 0x0AC777; // BSET #23,Y1
-    words[3] = words[4] = 0x0AC757; // BCLR #23,Y1
-    words[5] = 0x0AC478;           // invalid bit number 24
-    if (!compare_core.bootstrap(table_physical, 1) || compare_core.step() != Step::executed)
-        return 184;
-    for (unsigned i = 0; i < 4; ++i) {
-        if (compare_core.step() != Step::executed ||
-            compare_core.register_word(7) != (i < 2 ? 0x800000u : 0u) ||
-            compare_core.register_word(57) != (i == 1 || i == 2 ? 0x15u : 0x14u)) return 185;
-    }
-    if (compare_core.step() != Step::unsupported_instruction ||
-        compare_core.program_counter() != 5 || compare_core.register_word(57) != 0x14 ||
-        compare_core.register_word(4) != 0) return 186;
-
     // A frame starts by setting the C5 interrupt bit; JCLR polls that bit.
     words[0] = 0x0008F485; // MOVEP #$000002, X:$C5 (write-one-to-clear)
     words[1] = 0x00000002;

@@ -371,42 +371,6 @@ ApuDspCore::StepResult ApuDspCore::step() {
         return StepResult::executed;
     }
 
-    // DSP56300 BCLR/BSET #n,D. Restrict writes to directly backed registers.
-    // In particular, SR, the system stack and full A/B have special semantics.
-    if ((instruction & 0xFFC0C0) == 0x0AC040) {
-        const uint8_t dest = (instruction >> 8) & 0x3F;
-        const uint32_t bit = instruction & 0x1F;
-        const bool supported = (dest >= 4 && dest <= 13) || (dest >= 16 && dest <= 39);
-        if (!supported || bit >= register_widths[dest]) {
-            return StepResult::unsupported_instruction;
-        }
-        const uint32_t mask = 1u << bit;
-        const uint32_t old = registers_[dest];
-        write_data_register(dest, (instruction & 0x20) ? (old | mask) : (old & ~mask));
-        registers_[57] = (registers_[57] & ~1u) | ((old >> bit) & 1u);
-        advance_program_counter(program_counter_ + 1);
-        return StepResult::executed;
-    }
-
-    // DSP56300 BRCLR/BRSET #n,S,xxxx. Only model directly backed sources.
-    // Full accumulators and stack registers need distinct read semantics.
-    if ((instruction & 0xFFC0C0) == 0x0CC080) {
-        const uint32_t source = (instruction >> 8) & 0x3F;
-        const uint32_t bit = instruction & 0x1F;
-        const bool supported = (source >= 4 && source <= 13) ||
-                               (source >= 16 && source <= 39) || source == 57;
-        if (!supported || bit >= 24 || program_counter_ + 1 >= program_word_count) {
-            return StepResult::unsupported_instruction;
-        }
-        const bool is_set = (registers_[source] & (1u << bit)) != 0;
-        const bool branch_on_set = (instruction & 0x20) != 0;
-        // Signed 24-bit addition modulo the core's 12-bit program address space.
-        const uint32_t target = (program_counter_ + program_[program_counter_ + 1]) &
-                                (program_word_count - 1);
-        advance_program_counter(is_set == branch_on_set ? target : program_counter_ + 2);
-        return StepResult::executed;
-    }
-
     constexpr uint32_t peripheral_branch_mask = 0x00FFC0A0;
     const uint32_t peripheral_branch = instruction & peripheral_branch_mask;
     if (peripheral_branch == 0x000CC000 || peripheral_branch == 0x000CC020) {
