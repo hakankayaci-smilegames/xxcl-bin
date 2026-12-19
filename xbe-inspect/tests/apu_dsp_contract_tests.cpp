@@ -456,6 +456,31 @@ int main() {
         movep_absolute_core.program_counter() != 2 ||
         movep_absolute_core.peripheral_word(false, 0x32) != 0xFFFFFF) return 15;
 
+    // Register-direct bit branches use the opcode PC, not the extension PC.
+    // Reuse an existing core: each DSP has two large data-memory arrays.
+    auto check_branch = [&](uint32_t move, uint32_t value, uint32_t opcode,
+                            uint32_t offset, uint32_t expected_pc, Step expected_result) {
+        words[0] = move;
+        words[1] = value;
+        words[2] = opcode;
+        words[3] = offset;
+        if (!compare_core.bootstrap(table_physical, 1) || compare_core.step() != Step::executed ||
+            compare_core.program_counter() != 2) return false;
+        const auto source = (opcode >> 8) & 63;
+        const auto before = compare_core.register_word(source);
+        const auto status = compare_core.register_word(57);
+        return compare_core.step() == expected_result &&
+               compare_core.program_counter() == expected_pc &&
+               compare_core.register_word(source) == before &&
+               compare_core.register_word(57) == status;
+    };
+    if (!check_branch(0x44F400, 1, 0x0CC4A0, 5, 7, Step::executed) ||
+        !check_branch(0x44F400, 2, 0x0CC4A0, 5, 4, Step::executed) ||
+        !check_branch(0x46F400, 0, 0x0CC697, 0xFFFFFE, 0, Step::executed) ||
+        !check_branch(0x46F400, 0x800000, 0x0CC697, 5, 4, Step::executed)) return 181;
+    if (!check_branch(0x44F400, 1, 0x0CC4B8, 5, 2, Step::unsupported_instruction) ||
+        !check_branch(0x44F400, 1, 0x0CC080, 5, 2, Step::unsupported_instruction)) return 182;
+
     // A frame starts by setting the C5 interrupt bit; JCLR polls that bit.
     words[0] = 0x0008F485; // MOVEP #$000002, X:$C5 (write-one-to-clear)
     words[1] = 0x00000002;
