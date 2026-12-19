@@ -371,6 +371,23 @@ ApuDspCore::StepResult ApuDspCore::step() {
         return StepResult::executed;
     }
 
+    // DSP56300 BCLR/BSET #n,D. Restrict writes to directly backed registers.
+    // In particular, SR, the system stack and full A/B have special semantics.
+    if ((instruction & 0xFFC0C0) == 0x0AC040) {
+        const uint8_t dest = (instruction >> 8) & 0x3F;
+        const uint32_t bit = instruction & 0x1F;
+        const bool supported = (dest >= 4 && dest <= 13) || (dest >= 16 && dest <= 39);
+        if (!supported || bit >= register_widths[dest]) {
+            return StepResult::unsupported_instruction;
+        }
+        const uint32_t mask = 1u << bit;
+        const uint32_t old = registers_[dest];
+        write_data_register(dest, (instruction & 0x20) ? (old | mask) : (old & ~mask));
+        registers_[57] = (registers_[57] & ~1u) | ((old >> bit) & 1u);
+        advance_program_counter(program_counter_ + 1);
+        return StepResult::executed;
+    }
+
     // DSP56300 BRCLR/BRSET #n,S,xxxx. Only model directly backed sources.
     // Full accumulators and stack registers need distinct read semantics.
     if ((instruction & 0xFFC0C0) == 0x0CC080) {

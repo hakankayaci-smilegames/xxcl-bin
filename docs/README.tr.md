@@ -50,6 +50,7 @@ HDD=$(mktemp -d /tmp/xxcl-run.XXXXXX)
 - `--dvd-root` salt okunur `D:` sürücüsünün köküdür. Belirtilmezse HDD kökündeki `D` dizini kullanılır. Oyun verilerinin XBE'nin yanında bulunduğu durumlarda bu seçeneği verin.
 - `--hdd-root` kayıt ve ayarların konumunu belirler. Varsayılan değer `./hdd`. Oyun yeniden başlatma isterse aynı HDD ile tekrar çalıştırın.
 - **F1** tanılama panelini açar ve kapatır. İlk görüntüden sonra panel kendiliğinden gizlenir. Host FPS, SDL döngüsünün hızıdır. `flips` sayacı oyunun tamamladığı tampon değişimlerini sayar.
+- `XXCL_TRACE_DSP=1` yalnızca GP DSP durduğunda adresi, komutu ve sonraki iki sözcüğü bildirir. Aynı hata art arda tekrarlanırsa tek satır yazılır. Ayrıntılı APU izini açmaz.
 - `XXCL_TRACE_GPU=1` ayrıntılı FIFO kaydını, `XXCL_TRACE_APU=1` ses aygıtının MMIO yazma kaydını açar. Desteklenmeyen GPU komutu GET konumunda bekler. Desteklenmeyen çekirdek çağrısı adı ve sıra numarasıyla raporlanır.
 
 ### Kare kaydetme

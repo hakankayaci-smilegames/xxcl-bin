@@ -80,6 +80,7 @@ Press **F1** to toggle the diagnostics overlay (host FPS and guest `flips`). Uns
 | Variable | Effect |
 | --- | --- |
 | `XXCL_TRACE_GPU=1` | Detailed PFIFO/method trace |
+| `XXCL_TRACE_DSP=1` | Report GP DSP stops once per distinct consecutive fault, without enabling full APU tracing |
 | `XXCL_TRACE_APU=1` | Log APU MMIO writes |
 | `XXCL_CAPTURE_FRAME=file.bmp` | Save one presented frame as BMP |
 | `XXCL_CAPTURE_FLIP=N` | Capture no earlier than guest flip N |
