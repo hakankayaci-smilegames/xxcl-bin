@@ -33,6 +33,14 @@ python3 xbe-inspect/tests/first_frame.py --write xbe-inspect/build/night-watch.x
 
 ### Çıkarılmış DVD diziniyle çalıştırma
 
+Kolay başlatma (DVD dizinini otomatik seçer ve çıkışta silinmeyen geçici bir HDD oluşturur):
+
+```bash
+./xxcl --play "/path/to/game/default.xbe"
+```
+
+Kalıcı kayıtlar veya özel dizinler için aşağıdaki eski komutu kullanın.
+
 ```bash
 XBE="/path/to/game/default.xbe"
 HDD=$(mktemp -d /tmp/xxcl-run.XXXXXX)
