@@ -12,7 +12,8 @@ Sega GT 2002*/
 xbe-inspect/Sega GT 2002*/
 
 # VSCode/IDE
-.vscode/
+**/.vscode/*
+!/.vscode/settings.json
 .idea/
 
 # CMake specific
@@ -34,3 +35,4 @@ hdd/
 # Local tool / desktop state
 .directory
 .superpowers/
+/captures/

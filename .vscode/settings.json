@@ -1,0 +1,4 @@
+{
+    "cmake.sourceDirectory": "${workspaceFolder}/xbe-inspect",
+    "cmake.buildDirectory": "${workspaceFolder}/xbe-inspect/build"
+}

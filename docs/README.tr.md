@@ -12,6 +12,8 @@ NV2A komutları artık bellekteki renk ve derinlik tamponlarına yazıyor. SDL t
 
 ## Derleme ve test
 
+Paylaşılan kaynak ve derleme yollarını kullanmak için depoyu VS Code ve CMake Tools ile kök dizinden açın. [Ajan rehberi](../AGENTS.md) ve [beceriler](../.agents/README.md) depoya dahildir.
+
 Linux üzerinde 32 bit program çalıştırma desteği, multilib özellikli bir C++20 derleyicisi, CMake 3.13 veya üstü ve 32 bit SDL2 geliştirme dosyaları gerekir. Python 3 bulunduğunda CTest ilk görüntü ve yükleyici testlerini de ekler.
 
 ```bash

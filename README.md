@@ -33,6 +33,8 @@ Details, measurements and known issues: [STATUS.md](STATUS.md) (Turkish).
 
 ## Build and test
 
+Open the repository root in VS Code with CMake Tools to use the shared source and build paths. See the [agent guide](AGENTS.md) and [bundled skills](.agents/README.md) for development workflows.
+
 ```bash
 cmake -S xbe-inspect -B xbe-inspect/build -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build xbe-inspect/build -j"$(nproc)"
