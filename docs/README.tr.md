@@ -22,7 +22,17 @@ cmake --build xbe-inspect/build -j"$(nproc)"
 ctest --test-dir xbe-inspect/build --output-on-failure
 ```
 
-Depo kökündeki `./xxcl` komutu `xbe-inspect/build/xbe-inspect` dosyasını çalıştırır. `--run` olmadan yalnızca XBE bilgilerini gösterir.
+### Başlatıcı ve sürüm
+
+Depo kökünde **`./xxcl`** veya `./xxcl --launcher` ile başlatıcıyı açın. Grafik arayüz için Python 3.9 ve üzeri ile PyQt6 gerekir. Debian ve Ubuntu üzerinde `sudo apt install python3-pyqt6` yeterlidir. Komut satırında XBE çalıştırmak için Qt gerekmez.
+
+1. **Oyun ekle** (Ctrl+O) ile bir veya birden fazla XBE seçin ya da dosyaları pencereye sürükleyin.
+2. DVD klasörü varsayılan olarak XBE’nin bulunduğu dizindir. Her oyun yolu için ayrı bir kalıcı HDD oluşturulur. Temiz bir deneme için **Geçici HDD kullan** seçeneğini işaretleyin. Geçici disk oturum sonunda silinir.
+3. **Başlat** oyunu açar. **İçe aktarmaları denetle** oyunu çalıştırmadan eksik çekirdek çağrılarını listeler. **Yalnızca klavye kullan** fiziksel kumanda taramasını atlar. Komut satırında aynı ayar `XXCL_KEYBOARD_ONLY=1` ile yapılır.
+
+Liste ve ayarlar `~/.config/xxcl/library.json` dosyasında, kalıcı diskler `~/.local/share/xxcl/hdd` altında tutulur. `XDG_CONFIG_HOME` ve `XDG_DATA_HOME` ayarları desteklenir. Listeden kaldırma oyun dosyalarını veya kayıtları silmez.
+
+`./xxcl --version` sürümü ve varsa Git kimliğini gösterir. Yerel kaynak değişikliklerinde `.dev.` sonrasındaki kısa kod değişir. Oyun penceresi aynı sürümü ve XBE sertifikasındaki adı gösterir. Ad boşsa dosya adı, `default.xbe` için üst klasör adı kullanılır. `./xxcl --title DOSYA` yalnızca adı, `./xxcl DOSYA` ise XBE bilgilerini gösterir.
 
 ### Oyun dosyası olmadan deneme
 
@@ -35,7 +45,7 @@ python3 xbe-inspect/tests/first_frame.py --write xbe-inspect/build/night-watch.x
 
 ### Çıkarılmış DVD diziniyle çalıştırma
 
-Kolay başlatma (DVD dizinini otomatik seçer ve çıkışta silinmeyen geçici bir HDD oluşturur):
+`--play` DVD dizinini otomatik seçer ve çıkışta silinmeyen geçici bir HDD oluşturur.
 
 ```bash
 ./xxcl --play "/path/to/game/default.xbe"

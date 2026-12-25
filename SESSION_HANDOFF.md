@@ -2,6 +2,10 @@
 
 The mode menu is controllable. The next goal is to render the remaining menu transitions and indexed scenes. Prefer general, modular fixes in shared kernel and device code. Start by checking the state with `git status --short --branch` and `git log -5 --oneline`.
 
+## Local checkpoint (25 December 2026)
+
+Use `./xxcl` for the PyQt6 launcher, `./xxcl --version` to identify the tested build and `./xxcl --play FILE` for a quick run. The launcher's temporary HDD is removed on exit. The shell shortcut retains its temporary HDD. F1 toggles diagnostics and F2 opens the keyboard editor. All 20 local tests passed with PyQt6 and GDB, including a generated Night Watch launch and cleanup.
+
 ## Local checkpoint (22 December 2026)
 
 The [fork review](docs/FORK_REVIEW.md) covers the selective XODK port. Build with i386 SDL2 and libcrypto. Run `./xxcl --controls` or use F2 in game. Enter sends Start, Z confirms, X cancels and arrows move the selection. Repeated Enter presses through the intro and title, then Down in the mode menu, reached Save/Load. Timings vary. In a headless run use `XXCL_TRACE_USB=1 XXCL_TRACE_DRAW=1` with a fresh HDD. All 17 local tests passed with Python and GDB installed.
@@ -37,7 +41,7 @@ The draw count in this example targets the frame after the *Sega GT 2002* (PAL) 
 
 ## Next steps
 
-1. **Menu rendering.** After Save/Load, a four-vertex strip stopped at SET_BEGIN_END with source alpha and destination ONE. Test additive blending, saturation and write masks. Some small text has missing pixels. Verify pixel centers and fractional rectangle coverage.
+1. **Menu rendering.** Source-alpha + ONE blending now passes the earlier Save/Load stall. Check short arrow taps on slower frames. Some small text has missing pixels. Verify pixel centers and fractional rectangle coverage.
 2. **3D geometry.** For the attract-mode draws, trace `SET_TEXTURE_MATRIX_ENABLE`, lighting state, vertex arrays and the `ARRAY_ELEMENT16` chain (sample header `0x41BC1800`). Do not count drawing as done until geometry and camera transforms are applied.
 3. **DSP.** Continue from `P[0x174] = 0x0CC4A0` and the surrounding instructions. Never patch audio state or CPU wait flags by hand.
 

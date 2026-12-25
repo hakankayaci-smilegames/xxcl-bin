@@ -1,5 +1,11 @@
 # XXCL geliştirme durumu
 
+## 25 Aralık 2026
+
+- `./xxcl` ile oyun listesi, başlatma seçenekleri ve sürüm kodu açılır. Pencere başlığı oyun adını ve sürümü gösterir. F1 ve F2 kısayolları korunur. [Başlatıcı kılavuzu](docs/README.tr.md#başlatıcı-ve-sürüm) ayarları açıklar.
+- RelWithDebInfo ile 20/20 test geçti. Başlatıcı testi üretilen Night Watch XBE’siyle listeyi yeniden açmayı, oyun başlatmayı ve geçici HDD temizliğini doğruladı.
+- NV2A çiziminde SSE2, dört satırlık DXT çözme ve toplamsal alfa karışımı kullanılıyor. SDL hızlandırılmış sunumu destekliyor. Save/Load geçişindeki önceki çizim engeli aşıldı. Düşük kare hızında kısa tuş vuruşları hâlâ kaçabiliyor. İndeksli 3B çizim ve ses sorunları açık.
+
 ## 22 Aralık 2026
 
 - *Sega GT 2002* PAL sürümünde USB0 üzerinden sanal XID kumandası tanındı. SDL klavye olaylarıyla Enter, **NEW GAME** ve mod menüsüne ulaştırdı. Aşağı okla Quick Battle, Chronicle Mode, Time Attack, Replay Studio ve Save/Load seçenekleri görüntülendi. Fiziksel kumanda denenmedi.
@@ -25,7 +31,7 @@
 - Geometrik çizim şu anda hazır ekran koordinatlı dikdörtgenleri, doku örneklemeyi ve belirli karıştırma işlemlerini kapsıyor. Başlıktan sonraki otomatik demo, 128 × 128 R5G6B5/Z16 yüzey ve ışık ayarlarından sonra indeksli üçgen şeritleri gönderiyor. Genel 3B çizici eksik. GET desteği eksik `ARRAY_ELEMENT16` paketinde kalıyor. Örnek paket başlığı `0x41BC1800`.
 - Bazı uzun koşularda başlıktan sonraki geçişte DSOUND içinde boş nesne erişimi gözlendi. Bu hatayı atlayan bir yama yok.
 - GP DSP eski `P[0x072]` engelini geçti. Son izde `P[0x174] = 0x0CC4A0` henüz desteklenmiyordu. Duyulabilir ses çıkışı yok.
-- Başlık ekranı, oyun menüsü veya yarışın kontrol edilebildiğini kanıtlamıyor. USB kumanda aktarımı sıradaki iş.
+- USB klavye aktarımı menüde doğrulandı. Fiziksel kumanda ve yarış kontrolü doğrulanmadı.
 
 [Kullanım](README.md) · [Mimari](PROJECT_ARCHITECTURE.md) · [Devir notu](SESSION_HANDOFF.md)
 

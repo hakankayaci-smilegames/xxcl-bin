@@ -29,7 +29,8 @@ Details, measurements and known issues: [STATUS.md](STATUS.md) (Turkish).
 - A multilib C++20 compiler (GCC or Clang)
 - CMake 3.13 or newer
 - 32-bit SDL2 and OpenSSL development files (Debian/Ubuntu packages `libsdl2-dev:i386` and `libssl-dev:i386`)
-- Python 3 (optional, enables the end-to-end tests)
+- Python 3 for the optional end-to-end tests
+- Python 3.9+ and PyQt6 for the optional desktop launcher and its test (`sudo apt install python3-pyqt6` on Debian/Ubuntu). The native CLI works without Qt.
 
 ## Build and test
 
@@ -43,7 +44,11 @@ ctest --test-dir xbe-inspect/build --output-on-failure
 
 ## Usage
 
-The `./xxcl` script runs `xbe-inspect/build/xbe-inspect`. Pass an XBE without options to inspect its header. Use `./xxcl --controls` to edit the keyboard layout without a game.
+Run **`./xxcl`** or `./xxcl --launcher` to open the Turkish desktop launcher. Choose **Oyun ekle** (Ctrl+O) or drop one or more trusted XBE files onto the window. Select a game and press **Başlat**. **İçe aktarmaları denetle** lists missing kernel imports without running the game. **Klavye** opens the key editor.
+
+The launcher defaults to the XBE directory for DVD data and a separate persistent HDD per XBE path under `$XDG_DATA_HOME/xxcl/hdd` (default `~/.local/share/xxcl/hdd`). Override either directory per game. **Geçici HDD kullan** uses a fresh disk and removes it after that session. Removing a list entry keeps the XBE and saves. The library lives at `$XDG_CONFIG_HOME/xxcl/library.json` (default `~/.config/xxcl/library.json`).
+
+Run `./xxcl --version` to identify a build. The launcher and game window show the CMake release number and, when available, a Git revision. Local source edits append a short `.dev.` fingerprint. `./xxcl --title FILE` prints the game name from the XBE certificate, falling back to the file stem or the parent directory for `default.xbe`. Passing an XBE alone still inspects its header.
 
 ### Try it without game files
 
@@ -56,7 +61,7 @@ python3 xbe-inspect/tests/first_frame.py --write xbe-inspect/build/night-watch.x
 
 ### Run a game you own
 
-Quick launch (automatically selects the DVD directory and creates a fresh temporary HDD, retained after exit):
+Quick launch selects the DVD directory and prints the path of a fresh temporary HDD that remains after exit.
 
 ```bash
 ./xxcl --play "/path/to/game/default.xbe"
@@ -102,6 +107,8 @@ See the [fork review](docs/FORK_REVIEW.md) for the XODK port and its limits. The
 
 | Variable | Effect |
 | --- | --- |
+| `XXCL_KEYBOARD_ONLY=1` | Skip SDL physical controller discovery. Keyboard and replay input remain available. |
+| `XXCL_TRACE_KERNEL=1` | Log routine memory and file operations |
 | `XXCL_KEYMAP=path` | Override the keyboard settings file |
 | `XXCL_PAD_REPLAY=path` | Replay rows of elapsed decimal milliseconds and a hexadecimal button mask, e.g. `1000 10` presses Start and `1300 0` releases it. Bits 0–7 are Up, Down, Left, Right, Start, Back, LS, RS. Bits 8–15 are A, B, X, Y, Black, White, LT, RT. |
 | `XXCL_TRACE_USB=1` | Trace enumeration, failures and changing input reports |

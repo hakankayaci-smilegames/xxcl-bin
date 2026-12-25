@@ -22,6 +22,12 @@ XXCL runs trusted i386 XBE machine code in the host process. Kernel exports impl
 | `kernel/nv2a_raster.cpp`, `nv2a_texture.cpp`, `nv2a_blit.cpp` | Software drawing, texture sampling and rectangular transfers |
 | `main.cpp`, `video/window.cpp` | Device and display scheduling, SDL events, presentation, diagnostics and readback |
 
+## Launcher and builds
+
+CMake copies `launcher.py` beside the executable. With no arguments or `--launcher`, the native binary starts the host Python/PyQt6 interface. The launcher uses `--title`, `--version` and `--check-imports` for inspection. Each game runs in a separate native process with explicit DVD and HDD arguments. The launcher owns the XDG library and temporary disk lifetime. Only the native parser decodes the XBE certificate.
+
+`cmake/version.cmake` generates the version header on build from the CMake project version, optional Git revision and a fingerprint of edited build inputs. The same code appears in the launcher, SDL caption and CLI.
+
 ## Native execution
 
 The parser uses the [XBE header layout](https://xbdev.net/fileformats/xbe/NonOfficialXBEFileFormat.pdf). It checks the section and import ranges before binding addresses. Only the file-backed part of each section supplies code or imports. The loader reserves the declared image address without replacing existing mappings. Unimplemented imports have per-ordinal diagnostic stubs made executable after construction. The image itself still uses writable executable pages for native compatibility.
@@ -40,7 +46,7 @@ The 64 MiB guest budget is serialized by the virtual memory mutex. It counts ima
 
 ## Controller path
 
-The main loop samples SDL on the main thread. The editor suppresses pad input while open. USB0 exposes a protected register page with a writable device alias. Write completion handles register semantics. The main loop borrows registered physical memory for bounded control and periodic descriptor walks, writes the HCCA done list and releases the mapping lock before IRQ1 dispatch. Only one full-speed pad and small, contiguous general transfers are modeled.
+The main loop samples SDL on the main thread. A monotonic clock advances USB in millisecond slots with a 32-slot catch-up limit. Keyboard edges survive until a complete controller report reaches the guest. The editor suppresses pad input while open. USB0 exposes a protected register page with a writable device alias. Write completion handles register semantics. The main loop borrows registered physical memory for bounded control and periodic descriptor walks, writes the HCCA done list and releases the mapping lock before IRQ1 dispatch. Only one full-speed pad and small, contiguous general transfers are modeled.
 
 ## Video path
 
@@ -49,6 +55,8 @@ The main loop samples SDL on the main thread. The editor suppresses pad input wh
 3. Each channel owns its graphics registers, inline vertices, flip indices and pending surface. A clear validates both targets before writing either. Supported linear surfaces include R5G6B5, X8/A8R8G8B8, Z16 and Z24S8. Drawing is a limited pretransformed path for rectangles and split four-vertex primitives with texture sampling, modulation, component masks, tests and selected blending.
 4. Sampling covers base-level swizzled or pitched 32-bit color, swizzled alpha, [DXT1](https://learn.microsoft.com/en-us/windows/win32/direct3d9/opaque-and-1-bit-alpha-textures), [DXT3 and DXT5](https://learn.microsoft.com/en-us/windows/win32/direct3d9/textures-with-alpha-channels). Pitched textures use texel coordinates. The other formats use normalized coordinates. Arbitrary vertex programs, combiners, lighting, mip selection and indexed 3D geometry are outside this path.
 5. A flip copies the pending surface to an owned ARGB snapshot. Single-buffer clients can publish on completion of a submission. Vblank releases flip stalls. The worker exchanges only the latest completed image with the main thread. SDL performs upload, presentation and optional readback before the diagnostic overlay. Host FPS and guest flips measure different work.
+
+The CPU rasterizer batches eligible rows with SSE2, decodes four-row DXT bands and retains scalar paths for tails and unsupported states. SDL requests accelerated presentation with a software fallback. Reusable frame buffers and idle redraw suppression reduce copying.
 
 The [NV2A method definitions](https://github.com/XboxDev/nxdk/blob/master/lib/pbkit/nv_regs.h) are a reference for register values. Several state setters only retain their values. A successful register write alone does not establish that a draw mode is supported.
 
@@ -70,6 +78,8 @@ See [README](README.md) for build and launch commands and [STATUS](STATUS.md) fo
 | `mmio_contract_tests` | Trapped register writes and interrupt status |
 | `apu_contract_tests`, `apu_dsp_contract_tests`, `apu_dsp_dma_contract_tests` | APU queues, DSP opcodes and SGE DMA |
 | `nv2a_contract_tests`, `nv2a_graphics_tests` | PFIFO, RAMHT, DMA objects, clears, drawing and textures |
+| `nv2a_dxt_tests`, `nv2a_scanline_tests` | DXT decoding, scalar pixel comparisons, masks, depth and clipped blits |
+| `launcher_contract.py` | Optional offscreen PyQt6 library, launch and temporary disk test |
 | `first_frame.py` | Generated XBE end to end: native CPU, DMA, PFIFO, graphics, SDL presentation and pixel readback |
 | `loader_contract.py` | Retail and debug headers, large import tables, malformed sections |
 
