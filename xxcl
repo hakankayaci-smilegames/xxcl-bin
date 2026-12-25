@@ -13,5 +13,19 @@ if [ ! -f "$EXECUTABLE" ]; then
     exit 1
 fi
 
+# Convenience launch mode; leave the original CLI untouched otherwise.
+if [[ "${1:-}" == "--play" ]]; then
+    shift
+    if [[ $# -lt 1 || ! -f "$1" ]]; then
+        echo 'Usage: ./xxcl --play /path/to/default.xbe' >&2
+        exit 1
+    fi
+    XBE=$(realpath -- "$1") || exit 1
+    shift
+    HDD=$(mktemp -d "${TMPDIR:-/tmp}/xxcl-run.XXXXXX") || exit 1
+    echo "XXCL HDD: $HDD" >&2
+    exec "$EXECUTABLE" "$XBE" --run --dvd-root "$(dirname -- "$XBE")" --hdd-root "$HDD" "$@"
+fi
+
 # Argumanlari oldugu gibi xbe-inspect'e ilet
 exec "$EXECUTABLE" "$@"

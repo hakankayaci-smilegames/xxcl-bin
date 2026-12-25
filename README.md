@@ -1,4 +1,4 @@
-# XXCL — Xbox Compatibility Layer
+# XXCL — Xbox XBE Compatibility Layer
 
 [![CI](https://github.com/hakankayaci-smilegames/xxcl-bin/actions/workflows/ci.yml/badge.svg)](https://github.com/hakankayaci-smilegames/xxcl-bin/actions/workflows/ci.yml)
 
@@ -55,6 +55,14 @@ python3 xbe-inspect/tests/first_frame.py --write xbe-inspect/build/night-watch.x
 *Night Watch* is a self-made test XBE. Its own x86 code sets up RAMHT, DMA and FIFO registers and draws coloured rectangles with NV2A clear commands. `ctest -R first_frame` runs it headless and checks all 640 × 480 pixels read back from SDL.
 
 ### Run a game you own
+
+Quick launch (automatically selects the DVD directory and creates a fresh temporary HDD, retained after exit):
+
+```bash
+./xxcl --play "/path/to/game/default.xbe"
+```
+
+For explicit paths or persistent saves, use the original command below.
 
 ```bash
 XBE="/path/to/game/default.xbe"
