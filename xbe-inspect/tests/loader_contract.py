@@ -121,6 +121,17 @@ with tempfile.TemporaryDirectory(prefix="xxcl-loader-") as folder:
     xodk_guest(root)
     missing = root / "missing.xbe"
     missing.write_bytes(fixture())
+    # The dummy driver provides only software. The guest calls ordinal 398
+    # immediately, so we can distinguish execution from a startup failure.
+    for options in (["auto"], ["software"], ["accelerated"], ["unknown"], []):
+        result = subprocess.run([sys.argv[1], missing, "--run", "--hdd-root", root / "hdd",
+                                 "--renderer", *options], capture_output=True, timeout=4,
+                                env=dict(os.environ, SDL_VIDEODRIVER="dummy"))
+        assert result.returncode == 1
+        if options in (["auto"], ["software"]):
+            assert b"presentation=software" in result.stdout and b"ORDINAL] 398" in result.stderr
+        else:
+            assert b"--renderer" in result.stderr and b"ORDINAL] 398" not in result.stderr
     report = subprocess.run([sys.argv[1], missing, "--check-imports"], capture_output=True, timeout=3)
     if report.returncode != 2 or b"301 missing of 301 imports" not in report.stdout:
         raise RuntimeError(report.stdout)

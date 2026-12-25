@@ -37,17 +37,22 @@ with tempfile.TemporaryDirectory(prefix="xxcl-launcher-") as directory:
     assert query(binary, "--version") == "XXCL " + window.version.text()[1:]
     window.keyboard.click()
     window.temporary.click()
+    assert window.renderer.currentData() == "auto"
+    window.renderer.setCurrentIndex(window.renderer.findData("software"))
     window.close()
 
     window = Launcher(binary)
     window.show()
     app.processEvents()
     assert window.keyboard.isChecked() and not window.hdd.isEnabled()
+    assert window.renderer.currentData() == "software"
     window.start.click()
     process = window.child
     try:
         assert process.waitForStarted(3000)
-        scratch = Path(process.arguments()[-1])
+        args = process.arguments()
+        assert args[args.index("--renderer") + 1] == "software"
+        scratch = Path(args[args.index("--hdd-root") + 1])
         assert scratch.is_dir() and process.arguments()[2:4] == ["--dvd-root", directory]
         assert process.processEnvironment().value("XXCL_KEYBOARD_ONLY") == "1"
         deadline = time.monotonic() + 5
@@ -62,4 +67,5 @@ with tempfile.TemporaryDirectory(prefix="xxcl-launcher-") as directory:
     window.remove.click()
     assert first.is_file() and window.games[0].path == str(second)
     assert not window.keyboard.isChecked() and window.hdd.isEnabled()
+    assert window.renderer.currentData() == "auto"
     window.close()

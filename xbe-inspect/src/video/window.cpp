@@ -243,7 +243,7 @@ void render_frame(bool redraw) {
     SDL_RenderPresent(g_renderer);
 }
 
-bool init_window(int width, int height, const char* title, bool controllers) {
+bool init_window(int width, int height, const char* title, bool controllers, Renderer mode) {
     if (SDL_Init(SDL_INIT_VIDEO | (controllers ? SDL_INIT_GAMECONTROLLER : 0)) < 0) {
         printf("[VIDEO] SDL_Init hatasi: %s\n", SDL_GetError());
         return false;
@@ -262,12 +262,23 @@ bool init_window(int width, int height, const char* title, bool controllers) {
         return false;
     }
 
-    g_renderer = SDL_CreateRenderer(g_window, -1, SDL_RENDERER_ACCELERATED);
-    if (!g_renderer) {
+    if (mode != Renderer::software) {
+        g_renderer = SDL_CreateRenderer(g_window, -1, SDL_RENDERER_ACCELERATED);
+    }
+    if (!g_renderer && mode != Renderer::accelerated) {
         g_renderer = SDL_CreateRenderer(g_window, -1, SDL_RENDERER_SOFTWARE);
     }
+    // SDL compatibility layers may silently substitute a different backend.
+    SDL_RendererInfo info{};
+    if (g_renderer && (SDL_GetRendererInfo(g_renderer, &info) != 0 ||
+        (mode == Renderer::accelerated && !(info.flags & SDL_RENDERER_ACCELERATED)) ||
+        (mode == Renderer::software && !(info.flags & SDL_RENDERER_SOFTWARE)))) {
+        SDL_DestroyRenderer(g_renderer);
+        g_renderer = nullptr;
+        SDL_SetError("İstenen SDL çizicisi kullanılamıyor");
+    }
     if (!g_renderer) {
-        printf("[VIDEO] SDL renderer olusturulamadi: %s\n", SDL_GetError());
+        std::fprintf(stderr, "[VIDEO] SDL çizicisi oluşturulamadı: %s. --renderer auto deneyin.\n", SDL_GetError());
         SDL_DestroyWindow(g_window);
         g_window = nullptr;
         SDL_Quit();
@@ -277,25 +288,22 @@ bool init_window(int width, int height, const char* title, bool controllers) {
     g_last_frame = std::chrono::steady_clock::now();
     g_fps_sample_start = g_last_frame;
 
-    SDL_RendererInfo info{};
-    if (!SDL_GetRendererInfo(g_renderer, &info)) {
-        std::printf("[VIDEO] SDL presentation=%s (%s) driver=%s size=%dx%d\n", info.name,
-                    info.flags & SDL_RENDERER_ACCELERATED ? "accelerated" : "software",
-                    SDL_GetCurrentVideoDriver(), width, height);
-    }
+    std::printf("[VIDEO] SDL presentation=%s (%s) driver=%s size=%dx%d\n", info.name,
+                info.flags & SDL_RENDERER_ACCELERATED ? "accelerated" : "software",
+                SDL_GetCurrentVideoDriver(), width, height);
     return true;
 }
 
 } // namespace
 
-bool video_init_window(int width, int height, const char* title) {
+bool video_init_window(int width, int height, const char* title, Renderer renderer) {
     const char* keyboard_only = std::getenv("XXCL_KEYBOARD_ONLY");
-    return init_window(width, height, title, !keyboard_only || std::string_view(keyboard_only) != "1");
+    return init_window(width, height, title, !keyboard_only || std::string_view(keyboard_only) != "1", renderer);
 }
 
 // Standalone editor has no guest MMIO mappings or device workers.
 int video_edit_controls() {
-    if (!init_window(640, 480, "XXCL | Keyboard", false)) return 1;
+    if (!init_window(640, 480, "XXCL | Keyboard", false, Renderer::automatic)) return 1;
     std::printf("Keyboard settings: %s\n", keymap_path().c_str());
     auto& map=keyboard();
     map.show();

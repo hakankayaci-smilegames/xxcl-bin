@@ -75,6 +75,8 @@ int main(int argc, char* argv[]) {
         return xbe::video::video_edit_controls();
     }
     bool run_mode = false, check_imports = false;
+    using xbe::video::Renderer;
+    auto renderer = Renderer::automatic;
     std::string filepath;
     std::string hdd_root, dvd_root;
 
@@ -83,6 +85,15 @@ int main(int argc, char* argv[]) {
         if (arg == "--check-imports") check_imports = true;
         else if (arg == "--run") {
             run_mode = true;
+        } else if (arg == "--renderer") {
+            const std::string_view mode = i + 1 < argc ? argv[++i] : "";
+            if (mode == "auto") renderer = Renderer::automatic;
+            else if (mode == "accelerated") renderer = Renderer::accelerated;
+            else if (mode == "software") renderer = Renderer::software;
+            else {
+                std::cerr << "Kullanım: --renderer auto|accelerated|software\n";
+                return 1;
+            }
         } else if (arg == "--hdd-root" || arg == "--dvd-root") {
             if (i + 1 >= argc) {
                 std::cerr << RED << "Hata: " << arg << " bir dizin yolu gerektirir.\n" << RESET;
@@ -96,7 +107,7 @@ int main(int argc, char* argv[]) {
 
     if (filepath.empty()) {
         std::cerr << RED << "Hata: XBE dosyasi belirtilmedi.\n" << RESET
-                  << "Kullanim: " << argv[0] << " --controls\n" << argv[0] << " <dosya.xbe> [--run | --check-imports] [--hdd-root path] [--dvd-root path]\n";
+                  << "Kullanim: " << argv[0] << " --controls\n" << argv[0] << " <dosya.xbe> [--run | --check-imports] [--hdd-root path] [--dvd-root path] [--renderer auto|accelerated|software]\n";
         return 1;
     }
     auto res = xbe::parse_file(filepath);
@@ -193,7 +204,8 @@ int main(int argc, char* argv[]) {
         if (!xbe::kernel::hal_init_mmio()) return 1;
         const auto title = xbe::display_title(res, filepath) + " — XXCL " + xxcl_version;
         std::cout << "[XXCL] " << title << '\n';
-        if (!xbe::video::video_init_window(640, 480, title.c_str()) || !xbe::kernel::nv2a_start_worker()) return 1;
+        if (!xbe::video::video_init_window(640, 480, title.c_str(), renderer) ||
+            !xbe::kernel::nv2a_start_worker()) return 1;
         if (!xbe::load_and_run(res, filepath)) {
             xbe::kernel::nv2a_stop_worker();
             return 1;

@@ -11,7 +11,7 @@ import tempfile
 try:
     from PyQt6.QtCore import QIODevice, QProcess, QProcessEnvironment, QSaveFile, QSize, Qt
     from PyQt6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPen, QPixmap
-    from PyQt6.QtWidgets import (QApplication, QCheckBox, QFileDialog, QFrame, QHBoxLayout,
+    from PyQt6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QFrame, QHBoxLayout,
                                 QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
                                 QPushButton, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
 except ImportError:
@@ -24,6 +24,9 @@ def xdg(name, fallback):
     return (folder if folder.is_absolute() else Path(fallback).expanduser()) / "xxcl"
 
 
+RENDERERS = {"auto": "Otomatik", "accelerated": "Donanım hızlandırmalı", "software": "Yazılım"}
+
+
 @dataclass
 class Game:
     path: str
@@ -32,10 +35,12 @@ class Game:
     hdd: str = ""
     temporary: bool = False
     keyboard: bool = False
+    renderer: str = "auto"
 
     def __post_init__(self):
         if (not all(isinstance(v, str) and "\0" not in v for v in (self.path, self.title, self.dvd, self.hdd))
                 or not Path(self.path).is_absolute() or not self.title
+                or not isinstance(self.renderer, str) or self.renderer not in RENDERERS
                 or not isinstance(self.temporary, bool) or not isinstance(self.keyboard, bool)):
             raise ValueError("Geçersiz oyun kaydı.")
 
@@ -53,7 +58,8 @@ class Game:
         if not hdd.is_absolute():
             raise ValueError("Sanal disk için tam bir klasör yolu girin.")
         hdd.mkdir(parents=True, exist_ok=True)
-        return [self.path, "--run", "--dvd-root", str(dvd), "--hdd-root", str(hdd)]
+        return [self.path, "--run", "--dvd-root", str(dvd), "--hdd-root", str(hdd),
+                "--renderer", self.renderer]
 
 
 def load_library(path):
@@ -98,7 +104,7 @@ QLabel#version { color: #b2c0cd; font-family: monospace; font-size: 12px; }
 QLabel#title { font-size: 25px; font-weight: 700; }
 QLabel#muted, QPushButton#quiet { color: #acbac9; font-size: 13px; }
 QLabel#heading { font-size: 13px; color: #bfccda; font-weight: 600; }
-QLineEdit, QPushButton { min-height: 36px; padding: 0 13px; border-radius: 7px;
+QComboBox, QLineEdit, QPushButton { min-height: 36px; padding: 0 13px; border-radius: 7px;
                          border: 1px solid #344151; background-color: #222d38; }
 QLineEdit { background: #0e141b; padding: 0 10px; font-size: 13px; }
 QPushButton { font-weight: 600; }
@@ -108,7 +114,8 @@ QPushButton#primary { color: #09271f; background: #86e7c3; border-color: #86e7c3
                        padding: 0 28px; min-height: 40px; font-weight: 700; }
 QPushButton#primary:hover { background: #a6f5d9; }
 QPushButton:pressed { background: #14222c; }
-QPushButton:focus, QPushButton#quiet:focus, QLineEdit:focus { border-color: #86e7c3; }
+QComboBox QAbstractItemView { background-color: #222d38; selection-background-color: #1c3b39; }
+QComboBox:focus, QPushButton:focus, QPushButton#quiet:focus, QLineEdit:focus { border-color: #86e7c3; }
 QPushButton#primary:focus { border: 2px solid white; }
 QPushButton:disabled, QLineEdit:disabled, QPushButton#primary:disabled { color: #798796;
                               background-color: #1b242f; border-color: #26303a; }
@@ -249,6 +256,15 @@ class Launcher(QWidget):
         detail.addSpacing(16)
         self.dvd = self.directory(detail, "DVD klasörü", "dvd")
         self.hdd = self.directory(detail, "Sanal disk (HDD)", "hdd")
+        video = QHBoxLayout()
+        video.addWidget(label("SDL çizicisi", "heading"))
+        self.renderer = QComboBox()
+        for mode, caption in RENDERERS.items():
+            self.renderer.addItem(caption, mode)
+        self.renderer.setToolTip("Yalnızca tamamlanan karelerin ekranda gösterilmesini değiştirir.")
+        self.renderer.activated.connect(self.update_options)
+        video.addWidget(self.renderer, 1)
+        detail.addLayout(video)
         self.temporary = QCheckBox("Geçici HDD kullan (çıkışta silinir)")
         self.temporary.clicked.connect(self.update_options)
         detail.addWidget(self.temporary)
@@ -334,6 +350,7 @@ class Launcher(QWidget):
             edit.setCursorPosition(0)
         self.temporary.setChecked(game.temporary)
         self.keyboard.setChecked(game.keyboard)
+        self.renderer.setCurrentIndex(self.renderer.findData(game.renderer))
         self.hdd.setEnabled(not game.temporary)
         self.browse_hdd.setEnabled(not game.temporary)
         available = Path(game.path).is_file()
@@ -357,6 +374,7 @@ class Launcher(QWidget):
         game = self.games[i]
         game.dvd, game.hdd = self.dvd.text(), self.hdd.text()
         game.temporary, game.keyboard = self.temporary.isChecked(), self.keyboard.isChecked()
+        game.renderer = self.renderer.currentData()
         self.hdd.setEnabled(not game.temporary)
         self.browse_hdd.setEnabled(not game.temporary)
         self.save()
