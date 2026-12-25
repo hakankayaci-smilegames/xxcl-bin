@@ -15,12 +15,12 @@ jobs:
         run: |
           sudo dpkg --add-architecture i386
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends g++-multilib cmake libsdl2-2.0-0:i386
+          sudo apt-get install -y --no-install-recommends g++-multilib cmake libsdl2-2.0-0:i386 libssl-dev:i386 python3-pyqt6
           # libsdl2-dev:i386 drags in conflicting -dev packages; only its headers and .so link are needed.
           cd "$RUNNER_TEMP" && apt-get download libsdl2-dev:i386 && sudo dpkg-deb -x libsdl2-dev_*_i386.deb /
 
       - name: Configure
-        run: cmake -S xbe-inspect -B xbe-inspect/build -DCMAKE_BUILD_TYPE=RelWithDebInfo
+        run: cmake -S xbe-inspect -B xbe-inspect/build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DPython3_EXECUTABLE=/usr/bin/python3
 
       - name: Build
         run: cmake --build xbe-inspect/build -j"$(nproc)"

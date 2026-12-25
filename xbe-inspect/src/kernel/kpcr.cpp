@@ -5,6 +5,7 @@
 #include <cstring>
 #include <cstdio>
 #include <cstdlib>
+#include <atomic>
 
 namespace xbe {
 namespace kernel {
@@ -13,6 +14,13 @@ static thread_local XBOX_KPCR* current_kpcr = nullptr;
 
 void* current_thread_address() {
     return current_kpcr ? current_kpcr->CurrentThreadPtr : static_cast<void*>(&current_kpcr);
+}
+
+uint32_t assign_thread_id(uint8_t* thread) {
+    static std::atomic<uint32_t> next{4};
+    const uint32_t id = next.fetch_add(4);
+    std::memcpy(thread + unique_thread_offset, &id, sizeof(id));
+    return id;
 }
 
 uint8_t& current_irql() {
@@ -27,7 +35,12 @@ void initialize_thread_kpcr(XBOX_KPCR& kpcr, uint8_t* thread, uint8_t* base,
     kpcr.Self = &kpcr;
     kpcr.StackBase = base;
     kpcr.StackLimit = limit;
-    kpcr.CurrentThread = kpcr.CurrentThreadPtr = thread;
+    // XODK reads PRCB->IdleThread->KernelTime for the CPU usage display.
+    // No emulated idle scheduler yet. Its cumulative idle ticks stay zero.
+    alignas(16) static uint8_t idle_thread[0x2000]{};
+    kpcr.ProcessorBlock = &kpcr.CurrentThreadPtr;
+    kpcr.CurrentThreadPtr = thread;
+    kpcr.IdleThread = idle_thread;
     // KTHREAD StackBase, StackLimit, KernelStack and TlsData.
     void* fields[]{base, limit, tls ? tls : base, tls};
     std::memcpy(thread + 0x1C, fields, sizeof(fields));
@@ -38,6 +51,7 @@ void init_xbox_kpcr() {
     static XBOX_KPCR boot_kpcr{};
     alignas(16) static uint8_t boot_thread[0x2000]{};
     alignas(16) static uint8_t stack[0x10000]{};
+    assign_thread_id(boot_thread);
     initialize_thread_kpcr(boot_kpcr, boot_thread, stack + sizeof(stack), stack, nullptr);
 }
 

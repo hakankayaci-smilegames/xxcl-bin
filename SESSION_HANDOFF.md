@@ -1,8 +1,12 @@
 # XXCL session handoff
 
-The current goal is to move from the verified title screen to a controllable menu. Prefer general, modular fixes in shared kernel and device code. Start by checking the state with `git status --short --branch` and `git log -5 --oneline`.
+The mode menu is controllable. The next goal is to render the remaining menu transitions and indexed scenes. Prefer general, modular fixes in shared kernel and device code. Start by checking the state with `git status --short --branch` and `git log -5 --oneline`.
 
-## Repository state (18 December 2026)
+## Local checkpoint (22 December 2026)
+
+The [fork review](docs/FORK_REVIEW.md) covers the selective XODK port. Build with i386 SDL2 and libcrypto. Run `./xxcl --controls` or use F2 in game. Enter sends Start, Z confirms, X cancels and arrows move the selection. Repeated Enter presses through the intro and title, then Down in the mode menu, reached Save/Load. Timings vary. In a headless run use `XXCL_TRACE_USB=1 XXCL_TRACE_DRAW=1` with a fresh HDD. All 17 local tests passed with Python and GDB installed.
+
+## Earlier repository state (18 December 2026)
 
 - `main` contains the NV2A/SDL rendering path, the title-screen checkpoint and the public-release cleanup (license, contributing guide, docs).
 - Branches `dsp-movec-modifier` and `feat/dsp-movec-modifier-copy` hold commit `f2db393` (DSP `MOVEC` between modifier registers). It is superseded: `main` already implements the more general `MOVEC S1,D2 / S2,D1` form with tests, so these branches can be deleted.
@@ -33,7 +37,7 @@ The draw count in this example targets the frame after the *Sega GT 2002* (PAL) 
 
 ## Next steps
 
-1. **Controller input.** The USB0 OHCI controller's HCCA address, IRQ1 wiring and control list are written during a real boot. Verify root-port change, device descriptors, transfer completion and input reports with standalone tests.
+1. **Menu rendering.** After Save/Load, a four-vertex strip stopped at SET_BEGIN_END with source alpha and destination ONE. Test additive blending, saturation and write masks. Some small text has missing pixels. Verify pixel centers and fractional rectangle coverage.
 2. **3D geometry.** For the attract-mode draws, trace `SET_TEXTURE_MATRIX_ENABLE`, lighting state, vertex arrays and the `ARRAY_ELEMENT16` chain (sample header `0x41BC1800`). Do not count drawing as done until geometry and camera transforms are applied.
 3. **DSP.** Continue from `P[0x174] = 0x0CC4A0` and the surrounding instructions. Never patch audio state or CPU wait flags by hand.
 

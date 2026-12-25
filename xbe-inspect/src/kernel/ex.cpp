@@ -1,5 +1,7 @@
+#include "ram.hpp"
 #include "../kernel.hpp"
 #include "ex.hpp"
+#include "xodk.hpp"
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
@@ -9,10 +11,28 @@
 static std::unordered_map<void*, size_t> pool_allocs;
 static std::mutex pool_allocs_mutex;
 
+static std::mutex settings_mutex;
+static std::unordered_map<uint32_t, uint32_t> saved_settings;
+
+namespace xbe::kernel {
+// User DWORD settings are private to this guest process.
+extern "C" int32_t STD xbox_ExSaveNonVolatileSetting(uint32_t key, uint32_t type, const void* data, uint32_t bytes) {
+    record_kernel_call(29);
+    if (key >= 0x100 || type != 4 || !data || bytes != 4) return static_cast<int32_t>(0xc000000d);
+    std::lock_guard lock(settings_mutex);
+    std::memcpy(&saved_settings[key], data, 4);
+    return 0;
+}
+}
+
 static void* allocate_pool(uint32_t bytes) {
-    if (!bytes) return nullptr;
+    using namespace xbe::kernel;
+    if (!bytes || !charge_ram(RamUse::pool, bytes)) return nullptr;
     void* ptr = std::calloc(1, bytes);
-    if (!ptr) return nullptr;
+    if (!ptr) {
+        release_ram(RamUse::pool, bytes);
+        return nullptr;
+    }
     std::lock_guard lock(pool_allocs_mutex);
     pool_allocs.emplace(ptr, bytes);
     return ptr;
@@ -60,6 +80,11 @@ extern "C" {
                 break;
         }
         
+        {
+            std::lock_guard lock(settings_mutex);
+            auto it = saved_settings.find(ValueIndex);
+            if (it != saved_settings.end()) dummy_val = it->second;
+        }
         if (Value && ValueLength >= 4) {
             *(uint32_t*)Value = dummy_val;
         } else if (Value && ValueLength > 0) {
@@ -82,7 +107,10 @@ extern "C" {
     void __attribute__((stdcall)) xbox_ExFreePool(void* ptr) {
         xbe::record_kernel_call(17);
         std::lock_guard lock(pool_allocs_mutex);
-        if (pool_allocs.erase(ptr)) std::free(ptr);
+        if (auto allocation = pool_allocs.extract(ptr)) {
+            xbe::kernel::release_ram(xbe::kernel::RamUse::pool, allocation.mapped());
+            std::free(ptr);
+        }
     }
 
     uint32_t __attribute__((stdcall)) xbox_ExQueryPoolBlockSize(void* ptr) {

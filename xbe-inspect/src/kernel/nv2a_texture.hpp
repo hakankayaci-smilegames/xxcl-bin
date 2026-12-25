@@ -8,7 +8,7 @@ namespace xbe::kernel {
 
 enum class TextureFormat : uint8_t {
     argb = 0x06, xrgb = 0x07, dxt1 = 0x0C, dxt3 = 0x0E, dxt5 = 0x0F,
-    linear_argb = 0x12, linear_xrgb = 0x1E
+    linear_argb = 0x12, alpha8 = 0x19, linear_xrgb = 0x1E
 };
 
 struct Nv2aTexture {
@@ -25,10 +25,26 @@ struct Nv2aTexture {
     // Only the base mip level is sampled.
     size_t word_count() const;
     uint32_t texel(uint32_t x, uint32_t y) const;
+
+    // Decode the DXT block row containing y into disjoint, tightly packed
+    // ARGB rows, starting at y & ~3u. Write only the rows inside the image.
+    bool decode_band(uint32_t y, std::span<uint32_t> output) const;
 };
 
 uint32_t nv2a_rgb565(uint32_t value);
 uint32_t nv2a_dxt1_texel(std::span<const uint32_t, 2> block, unsigned index);
+
+// A rectangular Morton offset separates into independent column and row
+// contributions. Only the bits common to both dimensions are interleaved.
+inline uint32_t nv2a_swizzle_axis(uint32_t x, uint32_t side, bool vertical) {
+    const uint32_t outer = (x & ~(side - 1)) * side;
+    x &= side - 1;
+    x = (x | (x << 8)) & 0x00FF00FF;
+    x = (x | (x << 4)) & 0x0F0F0F0F;
+    x = (x | (x << 2)) & 0x33333333;
+    x = (x | (x << 1)) & 0x55555555;
+    return outer + (x << vertical);
+}
 
 struct Nv2aTap {
     uint32_t first, second, weight;

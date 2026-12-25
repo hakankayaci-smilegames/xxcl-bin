@@ -31,6 +31,10 @@ struct Nv2aFrame {
     uint32_t height = 0;
     uint64_t flip = 0, draws = 0;
     std::vector<uint32_t> pixels; // tightly packed ARGB8888
+
+    // Swap a completed frame into the consumer and keep its old storage.
+    // A zero width marks an empty slot even if its vector is still sized.
+    bool consume(Nv2aFrame& destination);
 };
 
 enum class Nv2aResult { executed, jump, incomplete, invalid, unsupported, unmapped };
@@ -47,7 +51,8 @@ class Nv2aGraphics {
 public:
     Nv2aSubmission step(const Nv2aMemory& memory, const Nv2aDmaObjectWords& dma,
                         uint32_t get, uint32_t put);
-    Nv2aFrame take_frame();
+    bool has_frame() const { return frame_.width != 0; }
+    bool take_frame(Nv2aFrame& destination) { return frame_.consume(destination); }
     uint64_t color_clears() const { return color_clears_; }
     uint64_t depth_clears() const { return depth_clears_; }
     uint64_t draws() const { return draws_; }
@@ -72,6 +77,7 @@ private:
     bool snapshot(const Nv2aMemory& memory);
     std::array<Nv2aVertex, 4> vertices_{};
     unsigned vertex_count_ = 0;
+    bool traced_failure_ = false;
     uint32_t primitive_ = 0;
     std::vector<uint32_t> inline_words_;
     uint64_t draws_ = 0;

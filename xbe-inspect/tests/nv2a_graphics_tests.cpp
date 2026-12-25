@@ -43,6 +43,11 @@ struct Fixture {
         if (result.result != Nv2aResult::executed) std::cerr << std::hex << method << '\n';
         check(result.next_get == (data.size() + 1) * 4, "valid packet did not advance GET");
     }
+    Nv2aFrame take_frame() {
+        Nv2aFrame result;
+        graphics.take_frame(result);
+        return result;
+    }
     void setup() {
         write(0, {1});
         write(0x194, {2, 2});
@@ -80,12 +85,12 @@ void surfaces() {
     Fixture f;
     f.setup();
     f.write(0x1D8C, {0x456789AB, 0xFF001122, 3});
-    check(f.graphics.take_frame().pixels.empty(), "depth only must not publish pixels");
+    check(f.take_frame().pixels.empty(), "depth only must not publish pixels");
     check(f.ram[2048] == 0x456789AB && !f.ram[2051], "Z24S8 pitch");
     f.write(0x1D94, {0xF0});
     f.write(0x1D98, {0xFFFF0001, 0x00010001});
     f.write(0x1D8C, {0x12345678, 0x99123456, 0x51});
-    const auto frame = f.graphics.take_frame();
+    const auto frame = f.take_frame();
     check(frame.width == 3 && frame.height == 2 && frame.pixels.size() == 6, "frame shape");
     check(f.ram[1027] == 0 && f.ram[1028] == 0xFF001122 &&
           f.ram[1029] == 0xFF121156 && frame.pixels[5] == 0xFF121156, "masked clip and pitch");
@@ -95,7 +100,7 @@ void surfaces() {
           "invalid depth target must not modify color");
     f.write(0x20C, {8});
     check(f.send(0x1D94, {0xF0}).next_get == 0, "short color pitch");
-    check(f.graphics.take_frame().pixels.empty(), "no duplicate or failed publication");
+    check(f.take_frame().pixels.empty(), "no duplicate or failed publication");
 }
 
 void narrow_surfaces() {
@@ -110,7 +115,7 @@ void narrow_surfaces() {
     check(f.ram[2048] == ~0u && f.ram[2049] == 0x5678FFFF && !f.ram[2050], "Z16 padding");
     f.write(0x1D98, {0x00010001, 0});
     f.write(0x1D8C, {0, 0xFFFF, 0x22});
-    const auto frame = f.graphics.take_frame();
+    const auto frame = f.take_frame();
     check(f.ram[1024] == 0xFFE0F800 && f.ram[2048] == ~0u, "RGB565 masked channels, no stencil");
     check(frame.pixels.size() == 6 && frame.pixels[0] == 0xFFFF0000 && frame.pixels[1] == 0xFFFFFF00 &&
           frame.pixels[5] == 0xFFFF0000, "RGB565 scanout expansion");
@@ -137,19 +142,39 @@ void flips() {
     f.setup();
     f.write(0x120, {1, 0, 2});
     f.write(0x1D90, {0xFFAA1100, 0xF0});
-    check(f.graphics.take_frame().pixels.empty(), "unflipped back buffer became visible");
+    check(f.take_frame().pixels.empty(), "unflipped back buffer became visible");
     f.write(0x12C, {0});
     check(f.send(0x130, {0}).result == Nv2aResult::incomplete, "full flip queue must wait");
     f.graphics.vblank();
     f.write(0x130, {0});
     f.write(0x1D90, {0xFF223344, 0xF0});
-    const auto first = f.graphics.take_frame();
+    const auto first = f.take_frame();
     check(first.flip == 1 && first.pixels.size() == 6 && first.pixels.back() == 0xFFAA1100,
           "guest overwrote the presented snapshot");
     f.write(0x12C, {0});
-    const auto second = f.graphics.take_frame();
+    const auto second = f.take_frame();
     check(second.flip == 2 && second.pixels.front() == 0xFF223344, "next flip");
-    check(f.graphics.take_frame().pixels.empty(), "duplicate presentation");
+    check(f.take_frame().pixels.empty(), "duplicate presentation");
+}
+
+void frame_reuse() {
+    Fixture f;
+    f.setup();
+    Nv2aFrame waiting, presented;
+    presented.pixels.resize(6);
+    auto* spare = presented.pixels.data();
+    f.write(0x1D90, {0xFF001122, 0xF0});
+    check(f.graphics.take_frame(waiting) && waiting.consume(presented), "first handoff");
+    check(!waiting.consume(presented) && presented.pixels.front() == 0xFF001122,
+          "recycled storage must not republish stale pixels");
+    f.write(0x1D90, {0xFF223344, 0xF0});
+    check(f.graphics.take_frame(waiting) && !f.graphics.has_frame(), "second handoff");
+    f.write(0x1D90, {0xFF556677, 0xF0});
+    check(presented.pixels.front() == 0xFF001122 && waiting.pixels.front() == 0xFF223344,
+          "producer touched a waiting or displayed frame");
+    check(f.graphics.take_frame(waiting) && waiting.consume(presented), "replace unconsumed frame");
+    check(presented.pixels.data() == spare && presented.pixels.back() == 0xFF556677,
+          "latest frame must reuse the previous buffer");
 }
 
 void sampling() {
@@ -205,7 +230,245 @@ void sampling() {
     check(!nv2a_blit({src, 2, 1, 2}, {dst, 3, 1, 4}, vertices, ~0u, false), "non-finite vertex");
 }
 
+void quad_pixel_centers() {
+    constexpr uint32_t z = 0, one = 0x3F800000, two = 0x40000000, white = 0xFFFFFFFF;
+    const std::array<uint32_t, 28> quad{
+        z,   z,   z, one, white, z,   z,
+        two, z,   z, one, white, two, z,
+        two, two, z, one, white, two, two,
+        z,   two, z, one, white, z,   two};
+    const std::array<uint32_t, 4> texels{0xFF112233, 0xFF445566, 0xFF778899, 0xFFAABBCC};
+    std::array<uint32_t, 4> pixels{};
+    const Nv2aRasterState state{{pixels, 2, 2, 2}, {}, white, 0x207, 0, 0x207, false, false};
+    const Nv2aTexture source{TextureFormat::linear_argb, 2, 2, texels, true, 2};
+    check(nv2a_draw_quads(state, quad, {}, source) && pixels == texels,
+          "1:1 bilinear quad must sample each texel center");
+}
+
+void scaled_bilinear_quad() {
+    constexpr uint32_t z = 0, one = 0x3F800000, two = 0x40000000, white = 0xFFFFFFFF;
+    constexpr uint32_t width = 0x42800000, height = 0x40800000; // 64 x 4
+    const std::array<uint32_t, 28> quad{
+        z,     z,      z, one, white, z,   z,
+        width, z,      z, one, white, two, z,
+        width, height, z, one, white, two, two,
+        z,     height, z, one, white, z,   two};
+    std::array<uint32_t, 4> texels{0xFF000000, white, white, 0xFF000000};
+    std::array<uint32_t, 64 * 4> pixels{};
+    const Nv2aRasterState state{{pixels, 64, 4, 64}, {}, white, 0x207, 0, 0x207, false, true};
+    const Nv2aTexture source{TextureFormat::linear_argb, 2, 2, texels, true, 2};
+    check(nv2a_draw_quads(state, quad, {}, source) &&
+          pixels[0] == 0xFF000000 && pixels[64] == 0xFF404040 &&
+          pixels[128] == 0xFFBFBFBF && pixels[192] == white && pixels.back() == 0xFF000000,
+          "bilinear interpolation across shared rows");
+    texels.fill(0);
+    const auto previous = pixels;
+    check(nv2a_draw_quads(state, quad, {}, source) && pixels == previous,
+          "transparent second draw must preserve destination");
+}
+
+void collapsed_border() {
+    // A nine-slice corner can collapse to two points with distinct UVs.
+    // Actual dialog vertex pattern, translated to a 2x2 test surface.
+    constexpr uint32_t z = 0, one = 0x3F800000, two = 0x40000000, white = 0xFFFFFFFF;
+    std::array<uint32_t, 56> words{
+        z,   z,   z, one, white, z,   z,
+        z,   z,   z, one, white, one, z,
+        one, one, z, one, white, one, one,
+        one, one, z, one, white, z,   one,
+        one, one, z, one, white, z,   z,
+        two, one, z, one, white, one, z,
+        two, two, z, one, white, one, one,
+        one, two, z, one, white, z,   one};
+    std::array<uint32_t, 1> texels{0x80FFFFFF};
+    std::array<uint32_t, 4> pixels{};
+    const Nv2aRasterState state{{pixels, 2, 2, 2}, {}, white, 0x207, 0, 0x207, false, true};
+    const Nv2aTexture source{TextureFormat::argb, 1, 1, texels, true};
+    check(nv2a_draw_quads(state, words, {}, source) &&
+          pixels == std::array<uint32_t,4>{0,0,0,0x40808080},
+          "collapsed corner must not reject or paint over neighboring quads");
+    const auto strip = std::span(words).first(28);
+    pixels.fill(0);
+    check(nv2a_draw_quads(state, strip, {true,false}, source) && pixels == std::array<uint32_t,4>{},
+          "zero-area strip must complete without touching pixels");
+    words[7] = two;
+    words[14] = z;
+    words[15] = two;
+    words[21] = two;
+    words[22] = two;
+    check(nv2a_draw_quads(state, strip, {true,false}, source) &&
+          pixels == std::array<uint32_t,4>{0x40808080,0x40808080,0x40808080,0x40808080},
+          "split strip must use the middle pair as its shared edge");
+    // A repeated corner leaves one triangle covering only the top-left pixel.
+    words[7] = two;
+    words[14] = words[21] = z;
+    words[15] = words[22] = two;
+    pixels.fill(0);
+    check(nv2a_draw_quads(state, words, {}, source) &&
+          pixels == std::array<uint32_t,4>{0x40808080,0,0,0x40808080},
+          "half-collapsed border must draw remaining triangle once");
+    pixels.fill(0);
+    words[55] = 0x7FC00000;
+    check(!nv2a_draw_quads(state, words, {}, source) && pixels == std::array<uint32_t,4>{},
+          "invalid UV in second quad must reject before any fragment");
+}
+
+void split_quad_coverage() {
+    constexpr uint32_t white = 0xFFFFFFFF;
+    const auto quad = [](std::array<std::array<float, 2>, 4> positions) {
+        std::array<uint32_t, 28> words{};
+        for (size_t i = 0; i < positions.size(); ++i) {
+            const auto [x, y] = positions[i];
+            words[i*7] = std::bit_cast<uint32_t>(x);
+            words[i*7+1] = std::bit_cast<uint32_t>(y);
+            words[i*7+3] = std::bit_cast<uint32_t>(1.0f);
+            words[i*7+4] = white;
+            words[i*7+5] = std::bit_cast<uint32_t>(x);
+            words[i*7+6] = std::bit_cast<uint32_t>(y);
+        }
+        return words;
+    };
+    std::array<uint32_t, 16> pixels{};
+    const std::array<uint32_t, 1> texels{0x80FFFFFF};
+    const Nv2aRasterState state{{pixels, 4, 4, 4}, {}, white, 0x207, 0, 0x207, false, true};
+    const Nv2aTexture source{TextureFormat::argb, 1, 1, texels, true};
+    // Convex trapezoid: pixel centers on the shared 0-2 diagonal must be
+    // blended once, not zero or twice. Top and left outer edges are inclusive.
+    auto words = quad({{{0,0}, {4,0}, {3,3}, {0,3}}});
+    check(nv2a_draw_quads(state, words, {}, source), "trapezoid fallback rejected");
+    const std::array<uint32_t, 16> expected{
+        0x40808080,0x40808080,0x40808080,0x40808080,
+        0x40808080,0x40808080,0x40808080,0,
+        0x40808080,0x40808080,0x40808080,0,
+        0,0,0,0};
+    check(pixels == expected, "split diagonal must have exactly one owner");
+    for (size_t j = 0; j < 7; ++j) std::swap(words[7+j], words[21+j]);
+    pixels.fill(0);
+    check(nv2a_draw_quads(state, words, {}, source) && pixels == expected,
+          "reversed winding must preserve edge coverage");
+
+    words = quad({{{0.5f,0.5f}, {2.5f,0.5f}, {0.5f,2.5f}, {0.5f,2.5f}}});
+    pixels.fill(0);
+    const std::array<uint32_t, 16> fractional{
+        0x40808080,0x40808080,0,0, 0x40808080,0,0,0, 0,0,0,0, 0,0,0,0};
+    check(nv2a_draw_quads(state, words, {}, source) && pixels == fractional,
+          "pixel-center top-left rule must include top/left but exclude hypotenuse");
+    auto unsupported = words;
+    unsupported[10] = std::bit_cast<uint32_t>(2.0f);
+    std::array<uint32_t, 56> batch{};
+    std::copy(words.begin(), words.end(), batch.begin());
+    const auto reject = [&](const char* message) {
+        std::copy(unsupported.begin(), unsupported.end(), batch.begin()+28);
+        pixels.fill(0x12345678);
+        check(!nv2a_draw_quads(state, batch, {}, source) &&
+              std::all_of(pixels.begin(), pixels.end(), [](auto p) { return p == 0x12345678; }), message);
+    };
+    reject("varying W in later fallback must reject entire batch");
+    unsupported = words;
+    unsupported[9] = std::bit_cast<uint32_t>(0.5f);
+    reject("varying Z in later fallback must reject entire batch");
+    unsupported = words;
+    unsupported[11] = 0;
+    reject("varying diffuse in later fallback must reject entire batch");
+    pixels.fill(0);
+    check(nv2a_draw_quads(state, words, {true, false}, source) && pixels == fractional,
+          "strip with a collapsed second triangle draws the first triangle once");
+    pixels.fill(0);
+    auto invalid_state = state;
+    invalid_state.alpha_function = 0x208;
+    check(!nv2a_draw_quads(invalid_state, words, {}, source) &&
+          pixels == std::array<uint32_t,16>{}, "fallback must not bypass unsupported alpha state");
+    std::array<uint32_t, 16> depth{};
+    invalid_state = state;
+    invalid_state.depth = {depth, 4, 4, 4};
+    invalid_state.depth_write = true;
+    check(!nv2a_draw_quads(invalid_state, batch, {}, source) &&
+          pixels == std::array<uint32_t,16>{} && depth == std::array<uint32_t,16>{},
+          "late rejection must preserve both depth and color");
+    for (const auto positions : {
+             std::array<std::array<float,2>,4>{{{1,1},{1,1},{1,1},{1,1}}},
+             std::array<std::array<float,2>,4>{{{0,0},{1,1},{2,2},{3,3}}},
+             std::array<std::array<float,2>,4>{{{-4,-4},{-1,-4},{-2,-1},{-4,-1}}}}) {
+        check(nv2a_draw_quads(state, quad(positions), {}, source) &&
+              pixels == std::array<uint32_t,16>{}, "collapsed or clipped fallback must have no coverage");
+    }
+
+    // The remaining triangle uses the same pixel-center UV convention as
+    // rectangular draws, for both normalized and pitched coordinates.
+    words = quad({{{0,0}, {4,0}, {0,4}, {0,4}}});
+    const std::array<uint32_t, 4> colored{0xFF112233,0xFF445566,0xFF778899,0xFFAABBCC};
+    for (bool pitched : {false, true}) {
+        auto textured = words;
+        for (size_t i = 0; i < 4; ++i) {
+            textured[i*7+5] = std::bit_cast<uint32_t>((i == 1 ? 1.0f : 0.0f) * (pitched ? 2 : 1));
+            textured[i*7+6] = std::bit_cast<uint32_t>((i >= 2 ? 1.0f : 0.0f) * (pitched ? 2 : 1));
+        }
+        pixels.fill(0);
+        const Nv2aTexture texture{pitched ? TextureFormat::linear_argb : TextureFormat::argb,
+                                  2, 2, colored, false, 2};
+        check(nv2a_draw_quads(state, textured, {}, texture) &&
+              pixels[0] == colored[0] && pixels[2] == colored[1] &&
+              pixels[8] == colored[2] && pixels[10] == 0,
+              "triangle UV interpolation must sample pixel centers");
+    }
+}
+
+void additive_blend() {
+    Fixture f;
+    f.setup();
+    f.write(0x184, {2});
+    f.write(0x1B00, {0x3000, 0x00010629, 0x10303, 0x40000000});
+    f.ram[3072] = 0xFFFFFFFF;
+    f.write(0x1760, {0x42, 2, 2, 0x40, 0x40, 2, 2, 2, 2, 0x22});
+    f.write(0x1D8C, {0xFFFFFFAA, 0x245610FE, 0xF3});
+    f.write(0x300, {1, 1, 0, 1});
+    f.write(0x33C, {0x206, 1, 0x302, 1});
+    f.write(0x350, {0x8006, 0x203, 0x01010101, 1});
+    const auto strip = [&](uint32_t color) {
+        constexpr uint32_t half = 0x3F000000, one = 0x3F800000, two = 0x40000000;
+        f.write(0x17FC, {6});
+        f.write(0x40001818, {
+            0,   0,   half, one, color, 0, 0,   0,
+            two, 0,   half, one, color, 0, one, 0,
+            0,   two, half, one, color, 0, 0,   one,
+            two, two, half, one, color, 0, one, one});
+    };
+    strip(0x00FFFFFF);
+    f.write(0x17FC, {0});
+    check(f.ram[1024] == 0x245610FE && f.ram[2048] == 0xFFFFFFAA,
+          "alpha rejection before additive color and depth writes");
+    strip(0x80A03F04);
+    f.write(0x17FC, {0});
+    check(f.ram[1024] == 0x64A630FF && f.ram[2048] == 0x800000AA,
+          "SRC_ALPHA plus ONE rounds, saturates and preserves stencil");
+    f.write(0x358, {0x00010001});
+    strip(0xFF0B0105);
+    f.write(0x17FC, {0});
+    check(f.ram[1024] == 0x64B130FF && f.ram[1026] == 0x245610FE,
+          "opaque additive source retains destination and honors channel mask and bounds");
+
+    const auto reject = [&] {
+        const auto end = f.send(0x17FC, {0});
+        check(end.result == Nv2aResult::unsupported && end.next_get == 0 &&
+              f.graphics.draws() == 3 && f.ram[1024] == 0x64B130FF && f.ram[2048] == 0x800000AA,
+              "unsupported blend must leave GET, color and depth unchanged");
+    };
+    f.write(0x348, {0x304});
+    strip(0xFFFFFFFF);
+    reject();
+    f.write(0x348, {1});
+    f.write(0x350, {0x800A});
+    reject();
+}
+
 void inline_draw() {
+    const std::array<uint32_t, 2> coverage{0xFF800100, 0x40201008};
+    Nv2aTexture glyph{TextureFormat::alpha8, 4, 2, coverage, false};
+    check(glyph.word_count() == 2 && glyph.texel(0, 1) == 0x80FFFFFF &&
+          glyph.texel(2, 0) == 0x08FFFFFF && glyph.texel(3, 1) == 0x40FFFFFF,
+          "swizzled alpha glyph coverage");
+    glyph.data = glyph.data.first(1);
+    check(glyph.texel(2, 0) == 0, "short glyph atlas");
     Fixture f;
     f.setup();
     f.write(0x184, {2});
@@ -229,6 +492,34 @@ void inline_draw() {
     f.write(0x17FC, {0});
     check(f.graphics.draws() == 1 && f.ram[1024] == tint && f.ram[1025] == 0xFF001122,
           "split inline quad, diffuse modulation or alpha test");
+    f.write(0x1760, {0x3042, 2, 2, 0x3042, 2, 2, 2, 2, 2, 0x3042});
+    f.write(0x30C, {0});
+    f.write(0x17FC, {8});
+    f.write(0x40001818, {
+        zero, zero, zero, one, one, half, zero, one, zero, zero, zero, one,
+        two, zero, zero, one, one, half, zero, one, half, zero, zero, one,
+        two, two, zero, one, one, half, zero, one, half, half, zero, one,
+        zero, two, zero, one, one, half, zero, one, zero, half, zero, one});
+    f.write(0x17FC, {0});
+    check(f.ram[1024] == 0xFFFF8000, "float color and texture coordinates");
+    f.write(0x1E94, {4});
+    f.write(0x1B0C, {0});
+    f.write(0x304, {1});
+    f.write(0x344, {0x302, 0x303});
+    f.write(0x350, {0x8006});
+    f.write(0x17FC, {8});
+    constexpr uint32_t dim = 0x3F4CCCCD;
+    f.write(0x40001818, {
+        zero, zero, zero, one, zero, zero, zero, dim, zero, zero, zero, one,
+        two, zero, zero, one, zero, zero, zero, dim, one, zero, zero, one,
+        two, two, zero, one, zero, zero, zero, dim, one, one, zero, one,
+        zero, two, zero, one, zero, zero, zero, dim, zero, one, zero, one});
+    f.write(0x17FC, {0});
+    check(f.ram[1024] == 0xFF331A00, "80 percent black untextured overlay");
+    f.write(0x304, {0});
+    f.ram[1024] = tint;
+    f.write(0x30C, {1});
+    f.write(0x1760, {0x42, 2, 2, 0x40, 2, 2, 2, 2, 2, 0x22});
     check(f.ram[2048] == 0x800000AA && f.ram[2049] == 0xFFFFFFAA, "depth and stencil after alpha");
     f.write(0x1B00, {0x3000, 0x00011229, 0x10303, 0x40000000, 0x00100000});
     f.write(0x1B1C, {0x00030002});
@@ -239,11 +530,32 @@ void inline_draw() {
         zero, two, half, one, ~0u, zero, two, two, two, half, one, ~0u, two, two});
     f.write(0x17FC, {0});
     check(f.ram[1024] == tint && f.ram[1025] == 0xFFFFFFFF, "depth rejection and linear strip");
+    f.write(0x30C, {0});
+    f.write(0x1E60, {0x11102});
+    f.write(0xAC0, {0x08040000, 0x0C200120});
+    f.write(0x1E40, {0xC00, 0xC00});
+    f.write(0xA64, {0xFF102030});
+    const auto draw_color = [&]() {
+        constexpr uint32_t color = 0xFF0C728D;
+        f.write(0x17FC, {6});
+        f.write(0x40001818, {
+            zero, zero, half, one, color, zero, zero, two, zero, half, one, color, two, zero,
+            zero, two, half, one, color, zero, two, two, two, half, one, color, two, two});
+        f.write(0x17FC, {0});
+    };
+    draw_color();
+    check(f.ram[1024] == 0xFF1C92BD, "add per-channel combiner constant");
+    f.write(0xA64, {0x00101010});
+    draw_color();
+    check(f.ram[1024] == 0xFF1C829D, "add RGB pedestal to limited-range draw");
+    f.write(0x1E60, {0x11101});
+    draw_color();
+    check(f.ram[1024] == 0xFF0C728D, "disabled stage ignores stale constant");
     const auto unchanged = f.ram[1024];
     f.write(0x17FC, {8});
     f.write(0x40001818, {zero, zero, half, one, tint, zero, zero});
     check(f.send(0x17FC, {0}).next_get == 0 && f.ram[1024] == unchanged &&
-          f.graphics.draws() == 2, "incomplete geometry must not complete or draw");
+          f.graphics.draws() == 7, "incomplete geometry must not complete or draw");
 }
 
 } // namespace
@@ -254,6 +566,12 @@ int main() {
     narrow_surfaces();
     semaphore();
     flips();
+    frame_reuse();
     sampling();
+    quad_pixel_centers();
+    scaled_bilinear_quad();
+    collapsed_border();
+    split_quad_coverage();
+    additive_blend();
     inline_draw();
 }

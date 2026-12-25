@@ -186,6 +186,10 @@ void __attribute__((stdcall)) worker(void* context) {
     asm volatile("movl %%fs:0x18,%0" : "=r"(kpcr));
     check(kpcr && kpcr->Self == kpcr && kpcr->CurrentThreadPtr == current_thread_address(),
           "child FS and KTHREAD identity");
+    void* idle;
+    asm volatile("movl %%fs:0x20,%0; movl 8(%0),%0" : "=r"(idle));
+    check(idle && idle == kpcr->IdleThread && idle != current_thread_address(),
+          "processor block idle thread");
     void* fields[4];
     std::memcpy(fields, static_cast<uint8_t*>(kpcr->CurrentThreadPtr) + 0x1C, sizeof(fields));
     check(fields[0] == kpcr->StackBase && fields[1] == kpcr->StackLimit &&
@@ -239,6 +243,15 @@ void threads() {
           && id && handle, "create suspended thread");
     check(!xbox_ObReferenceObjectByHandle(handle, xbox_PsThreadObjectType, &object) && object,
           "reference thread");
+    const auto unique = [](const void* thread) {
+        uint32_t value;
+        std::memcpy(&value, static_cast<const uint8_t*>(thread) + unique_thread_offset, sizeof(value));
+        return value;
+    };
+    // A recursive lock keyed on this id stops excluding when two threads share it.
+    check(unique(object) == reinterpret_cast<uintptr_t>(id) && unique(object) &&
+          unique(current_thread_address()) && unique(current_thread_address()) != unique(object),
+          "every thread has its own nonzero id");
     check(xbox_KeSetBasePriorityThread(object, 4) == 0 && xbox_KeQueryBasePriorityThread(object) == 4,
           "base priority metadata");
     uint32_t previous{};

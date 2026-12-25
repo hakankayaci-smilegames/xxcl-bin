@@ -1,11 +1,51 @@
 #include "xbe.hpp"
 
 #include <algorithm>
+#include <filesystem>
 #include <fstream>
 #include <optional>
+#include <string_view>
+#include <strings.h>
 
 namespace xbe {
 namespace {
+
+// Certificate names occupy 40 UTF-16 code units and may lack a terminator.
+// Keep both SDL titles and --title output on a single UTF-8 line.
+std::string title_text(std::u16string_view text) {
+    std::string result;
+    for (size_t i = 0; i < text.size() && text[i]; ++i) {
+        uint32_t ch = text[i];
+        if (ch >= 0xD800 && ch <= 0xDBFF && i + 1 < text.size() &&
+            text[i + 1] >= 0xDC00 && text[i + 1] <= 0xDFFF) {
+            ch = 0x10000 + ((ch - 0xD800) << 10) + (text[++i] - 0xDC00);
+        } else if (ch >= 0xD800 && ch <= 0xDFFF) {
+            ch = 0xFFFD;
+        }
+        if (ch <= 0x20 || (ch >= 0x7F && ch <= 0xA0) || ch == 0x2028 || ch == 0x2029) {
+            if (!result.empty() && result.back() != ' ') result += ' ';
+            continue;
+        }
+        if (ch < 0x80) {
+            result += static_cast<char>(ch);
+            continue;
+        }
+        if (ch < 0x800) {
+            result += static_cast<char>(0xC0 | (ch >> 6));
+        } else {
+            if (ch < 0x10000) {
+                result += static_cast<char>(0xE0 | (ch >> 12));
+            } else {
+                result += static_cast<char>(0xF0 | (ch >> 18));
+                result += static_cast<char>(0x80 | ((ch >> 12) & 63));
+            }
+            result += static_cast<char>(0x80 | ((ch >> 6) & 63));
+        }
+        result += static_cast<char>(0x80 | (ch & 63));
+    }
+    if (!result.empty() && result.back() == ' ') result.pop_back();
+    return result;
+}
 
 // The uninitialized tail of a section exists in memory only.
 struct FileRange {
@@ -114,10 +154,7 @@ ParseResult parse_file(const std::string& filepath) {
         file.clear();
         file.seekg(cert->offset + offsetof(Certificate, title_name));
         if (!file.read(reinterpret_cast<char*>(title), sizeof(title))) return fail("Sertifika okunamadi.");
-        for (char16_t ch : title) {
-            if (!ch) break;
-            image.title_name += ch < 128 ? static_cast<char>(ch) : '?';
-        }
+        image.title_name = title_text({title, std::size(title)});
     }
 
     const auto is_code = [&](uint32_t va) {
@@ -134,6 +171,23 @@ ParseResult parse_file(const std::string& filepath) {
     if (!load_thunks(file, image)) return fail("Cekirdek cagri tablosu gecersiz veya eksik.");
     image.valid = true;
     return image;
+}
+
+std::string display_title(const ParseResult& image, const std::string& filepath) {
+    if (!image.title_name.empty()) return image.title_name;
+    const std::filesystem::path path(filepath);
+    auto name = path.stem();
+    if (strcasecmp(path.filename().c_str(), "default.xbe") == 0) {
+        std::error_code error;
+        const auto parent = std::filesystem::absolute(path, error).lexically_normal().parent_path();
+        if (!error && parent.has_filename()) name = parent.filename();
+    }
+    try {
+        if (auto title = title_text(name.u16string()); !title.empty()) return title;
+    } catch (const std::filesystem::filesystem_error&) {
+        // Linux paths can contain bytes that are not UTF-8.
+    }
+    return "XBE";
 }
 
 } // namespace xbe

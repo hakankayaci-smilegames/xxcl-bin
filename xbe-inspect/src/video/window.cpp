@@ -1,3 +1,4 @@
+#include "keyboard.hpp"
 #include "window.hpp"
 #include "../kernel/apu.hpp"
 #include "../kernel/nv2a.hpp"
@@ -8,6 +9,7 @@
 #include <array>
 #include <chrono>
 #include <cstdio>
+#include <string>
 #include <string_view>
 
 namespace xbe {
@@ -26,25 +28,35 @@ namespace {
 SDL_Texture* display = nullptr;
 bool show_monitor = false;
 
-void present_guest_surface() {
-    auto frame = kernel::nv2a_take_frame();
-    if (!frame.pixels.empty()) {
+void reset_display() {
+    if (display) SDL_DestroyTexture(display);
+    display = nullptr;
+}
+
+void present_guest_surface(const kernel::Nv2aFrame& frame, bool fresh) {
+    if (frame.width && (fresh || !display)) {
         const int width = static_cast<int>(frame.width);
         const int height = static_cast<int>(frame.height);
         int old_width = 0, old_height = 0;
         if (display) SDL_QueryTexture(display, nullptr, nullptr, &old_width, &old_height);
         if (width != old_width || height != old_height) {
-            if (display) SDL_DestroyTexture(display);
+            reset_display();
             display = SDL_CreateTexture(g_renderer, SDL_PIXELFORMAT_ARGB8888,
                                         SDL_TEXTUREACCESS_STREAMING, width, height);
             if (display) SDL_SetTextureBlendMode(display, SDL_BLENDMODE_NONE);
         }
         if (!display || SDL_UpdateTexture(display, nullptr, frame.pixels.data(), width * 4)) {
             std::fprintf(stderr, "[VIDEO] Guest texture upload failed: %s\n", SDL_GetError());
+            reset_display();
             return;
         }
     }
-    if (!display || SDL_RenderCopy(g_renderer, display, nullptr, nullptr)) return;
+    if (!display) return;
+    if (SDL_RenderCopy(g_renderer, display, nullptr, nullptr)) {
+        std::fprintf(stderr, "[VIDEO] Guest texture copy failed: %s\n", SDL_GetError());
+        reset_display();
+        return;
+    }
 
     // Capture the actual renderer output before any host diagnostics.
     static const char* capture = std::getenv("XXCL_CAPTURE_FRAME");
@@ -52,24 +64,28 @@ void present_guest_surface() {
         const char* value = std::getenv(name);
         return value ? std::strtoull(value, nullptr, 10) : 0ULL;
     };
-    static const uint64_t min_flip = threshold("XXCL_CAPTURE_FLIP");
+    static const uint64_t interval = threshold("XXCL_CAPTURE_INTERVAL");
+    static uint64_t min_flip = threshold("XXCL_CAPTURE_FLIP");
     static const uint64_t min_draw = threshold("XXCL_CAPTURE_DRAW");
     static const bool nonblack = threshold("XXCL_CAPTURE_NONBLACK") != 0;
-    if (capture && *capture && !frame.pixels.empty() && frame.flip >= min_flip &&
+    if (fresh && capture && *capture && frame.flip >= min_flip &&
         frame.draws >= min_draw && (!nonblack ||
          std::any_of(frame.pixels.begin(), frame.pixels.end(), [](auto p) { return p & 0xFFFFFF; }))) {
+        const auto filename = interval ? std::string(capture) + "." + std::to_string(frame.flip) + ".bmp"
+                                       : std::string(capture);
         int width = 0, height = 0;
         SDL_GetRendererOutputSize(g_renderer, &width, &height);
         SDL_Surface* image = SDL_CreateRGBSurfaceWithFormat(0, width, height, 24, SDL_PIXELFORMAT_BGR24);
         if (!image || SDL_RenderReadPixels(g_renderer, nullptr, SDL_PIXELFORMAT_BGR24,
-                                            image->pixels, image->pitch) || SDL_SaveBMP(image, capture)) {
+                                            image->pixels, image->pitch) || SDL_SaveBMP(image, filename.c_str())) {
             std::fprintf(stderr, "[VIDEO] Capture failed: %s\n", SDL_GetError());
         } else {
             std::printf("[VIDEO] Captured guest surface %dx%d at %s (flip %llu)\n",
-                        width, height, capture, static_cast<unsigned long long>(frame.flip));
+                        width, height, filename.c_str(), static_cast<unsigned long long>(frame.flip));
         }
         SDL_FreeSurface(image);
-        capture = nullptr;
+        if (interval) min_flip = frame.flip + interval;
+        else capture = nullptr;
     }
 }
 
@@ -103,7 +119,7 @@ constexpr std::array<Glyph, 39> glyphs = {{
 
 void draw_text(int x, int y, std::string_view text, SDL_Color color) {
     constexpr int scale = 2;
-    std::array<SDL_Rect, 768> pixels{};
+    std::array<SDL_Rect, 1024> pixels{};
     int pixel_count = 0;
     for (char character : text) {
         const Glyph* glyph = nullptr;
@@ -117,6 +133,7 @@ void draw_text(int x, int y, std::string_view text, SDL_Color color) {
             for (int row = 0; row < 7; ++row) {
                 for (int column = 0; column < 5; ++column) {
                     if ((glyph->rows[row] & (1u << (4 - column))) == 0) continue;
+                    if (pixel_count == int(pixels.size())) return;
                     pixels[pixel_count++] = {
                         x + column * scale, y + row * scale, scale, scale
                     };
@@ -129,7 +146,37 @@ void draw_text(int x, int y, std::string_view text, SDL_Color color) {
     SDL_RenderFillRects(g_renderer, pixels.data(), pixel_count);
 }
 
-void render_frame() {
+void draw_bindings() {
+    const SDL_Color white{232,240,245,255}, mint{105,235,192,255}, muted{164,184,201,255};
+    const SDL_Color dark{10,22,32,255};
+    const auto box=[](SDL_Rect rect, SDL_Color color) {
+        SDL_SetRenderDrawColor(g_renderer,color.r,color.g,color.b,color.a);
+        SDL_RenderFillRect(g_renderer,&rect);
+    };
+    SDL_SetRenderDrawBlendMode(g_renderer,SDL_BLENDMODE_BLEND);
+    box({0,0,640,480},{3,8,14,166});
+    box({16,16,608,448},{10,22,32,252});
+    box({16,16,5,42},mint);
+    draw_text(34,30,"KEYBOARD   /   PORT 1",white);
+    draw_text(474,30,"F2  CLOSE",mint);
+    box({32,61,576,1},{52,77,90,255});
+    const auto& map=keyboard();
+    for (unsigned i=0;i<Keyboard::count;++i) {
+        const int x=32+(i/12)*296, y=74+(i%12)*25;
+        const bool active=i==map.selection();
+        if (active) box({x,y,280,24},mint);
+        else if (!(i%2)) box({x,y,280,24},{17,34,47,255});
+        draw_text(x+8,y+5,map.action(i),active?dark:muted);
+        const auto label=map.label(i);
+        draw_text(x+272-12*int(label.size()),y+5,label,active?dark:white);
+    }
+    box({32,386,576,1},{52,77,90,255});
+    draw_text(34,402,"ARROWS  MOVE    ENTER  BIND    F3  DEFAULTS",white);
+    const auto message=map.message();
+    draw_text(34,431,*message?message:"CHANGES SAVE AUTOMATICALLY",mint);
+}
+
+void render_frame(bool redraw) {
     if (!g_renderer) return;
 
     const auto now = std::chrono::steady_clock::now();
@@ -143,9 +190,21 @@ void render_frame() {
         g_fps_sample_start = now;
     }
 
-    SDL_SetRenderDrawColor(g_renderer, 8, 14, 20, 255);
-    SDL_RenderClear(g_renderer);
-    present_guest_surface();
+    static kernel::Nv2aFrame frame;
+    const bool fresh = kernel::nv2a_take_frame(frame);
+    // The window keeps its front buffer between presents. A plain guest
+    // texture is opaque and covers the entire output, so it needs no clear.
+    if (!fresh && !redraw && display && !show_monitor && !keyboard().visible()) return;
+    present_guest_surface(frame, fresh);
+    if (!display) {
+        SDL_SetRenderDrawColor(g_renderer, 8, 14, 20, 255);
+        SDL_RenderClear(g_renderer);
+    }
+    if (keyboard().visible()) {
+        draw_bindings();
+        SDL_RenderPresent(g_renderer);
+        return;
+    }
     if (display && !show_monitor) {
         SDL_RenderPresent(g_renderer);
         return;
@@ -184,16 +243,15 @@ void render_frame() {
     SDL_RenderPresent(g_renderer);
 }
 
-} // namespace
-
-bool video_init_window(int width, int height) {
-    if (SDL_Init(SDL_INIT_VIDEO) < 0) {
+bool init_window(int width, int height, const char* title, bool controllers) {
+    if (SDL_Init(SDL_INIT_VIDEO | (controllers ? SDL_INIT_GAMECONTROLLER : 0)) < 0) {
         printf("[VIDEO] SDL_Init hatasi: %s\n", SDL_GetError());
         return false;
     }
 
+    keyboard().load(keymap_path());
     g_window = SDL_CreateWindow(
-        "XXCL | F1 Monitor",
+        title,
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
         width, height,
         SDL_WINDOW_SHOWN
@@ -219,15 +277,59 @@ bool video_init_window(int width, int height) {
     g_last_frame = std::chrono::steady_clock::now();
     g_fps_sample_start = g_last_frame;
 
-    printf("[VIDEO] *** TEBRIKLER! HOST PENCERESI (640x480) BASARIYLA ACILDI! ***\n");
+    SDL_RendererInfo info{};
+    if (!SDL_GetRendererInfo(g_renderer, &info)) {
+        std::printf("[VIDEO] SDL presentation=%s (%s) driver=%s size=%dx%d\n", info.name,
+                    info.flags & SDL_RENDERER_ACCELERATED ? "accelerated" : "software",
+                    SDL_GetCurrentVideoDriver(), width, height);
+    }
     return true;
 }
 
+} // namespace
+
+bool video_init_window(int width, int height, const char* title) {
+    const char* keyboard_only = std::getenv("XXCL_KEYBOARD_ONLY");
+    return init_window(width, height, title, !keyboard_only || std::string_view(keyboard_only) != "1");
+}
+
+// Standalone editor has no guest MMIO mappings or device workers.
+int video_edit_controls() {
+    if (!init_window(640, 480, "XXCL | Keyboard", false)) return 1;
+    std::printf("Keyboard settings: %s\n", keymap_path().c_str());
+    auto& map=keyboard();
+    map.show();
+    bool quit=false;
+    while (!quit && map.visible()) {
+        SDL_Event e;
+        while (SDL_PollEvent(&e)) {
+            if (e.type==SDL_QUIT) quit=true;
+            map.event(e);
+        }
+        SDL_SetRenderDrawColor(g_renderer,8,14,20,255);
+        SDL_RenderClear(g_renderer);
+        draw_bindings();
+        SDL_RenderPresent(g_renderer);
+        SDL_Delay(16);
+    }
+    SDL_DestroyRenderer(g_renderer);
+    SDL_DestroyWindow(g_window);
+    SDL_Quit();
+    return 0;
+}
+
 void video_poll_events() {
+    bool redraw = false;
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
-        if (e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.sym == SDLK_F1) {
+        if (e.type == SDL_RENDER_DEVICE_RESET) reset_display();
+        if (e.type == SDL_WINDOWEVENT || e.type == SDL_RENDER_TARGETS_RESET) redraw = true;
+        const bool editing = keyboard().visible();
+        keyboard().event(e);
+        if (editing != keyboard().visible()) redraw = true;
+        if (!keyboard().visible() && e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.sym == SDLK_F1) {
             show_monitor = !show_monitor;
+            redraw = true;
         }
         if (e.type == SDL_QUIT) {
             kernel::nv2a_stop_worker();
@@ -248,7 +350,7 @@ void video_poll_events() {
                         static_cast<unsigned long long>(gpu.draws),
                         static_cast<unsigned long long>(gpu.flips));
             printf("[VIDEO] Pencere kapatildi.\n");
-            if (display) SDL_DestroyTexture(display);
+            reset_display();
             SDL_DestroyRenderer(g_renderer);
             SDL_DestroyWindow(g_window);
             SDL_Quit();
@@ -257,7 +359,7 @@ void video_poll_events() {
             std::_Exit(0);
         }
     }
-    render_frame();
+    render_frame(redraw);
 }
 
 } // namespace video

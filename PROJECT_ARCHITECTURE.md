@@ -10,6 +10,8 @@ XXCL runs trusted i386 XBE machine code in the host process. Kernel exports impl
 | --- | --- |
 | `xbe.cpp`, `loader.cpp` | Check file ranges, map the image, install fault handlers, enter guest code |
 | `kernel.cpp`, `kernel/exports.cpp` | Bind data and callable imports, collect diagnostics, stop on unimplemented calls |
+| `kernel/xodk.cpp`, `xodk_system.cpp` | Interlocked operations, timing, metadata, offline devices and OpenSSL-backed SHA-1/HMAC |
+| `kernel/ohci.cpp`, `video/gamepad.cpp`, `video/keyboard.cpp` | USB0, one XID controller, host SDL events and persistent keyboard bindings |
 | `kernel/kpcr.cpp`, `ps.cpp`, `handles.cpp` | Thread identity, TLS, lifetime and shared kernel handles |
 | `kernel/dispatcher.cpp`, `nt_time.cpp`, `critical_section.cpp`, `unwind.cpp` | Events, timers, interrupts, deferred callbacks, clocks, synchronization and limited x86 termination handling |
 | `kernel/vfs.cpp`, `io.cpp`, `device_io.cpp` | Path resolution, files, directories, volumes and device requests |
@@ -34,12 +36,18 @@ The VFS resolves drive letters, symbolic links and device paths. The default HDD
 
 A shared memory file backs the low 64 MiB cached and uncached mirrors. The upper DMA range reserves available 1 MiB chunks across all required aliases before SDL and guest thread startup. A host library may occupy a candidate chunk under ASLR. Such chunks remain unavailable. Allocators activate only requested pages. Device code resolves guest ranges through the registration service. GPU DMA borrows mappings under a registration lock for one packet. It never retains raw pointers to guest allocations across submissions. Virtual reservations, commits, decommits and releases are tracked separately.
 
+The 64 MiB guest budget is serialized by the virtual memory mutex. It counts image pages, virtual commits, pool bytes, contiguous allocations and worker stack/TLS storage. Aliases and uncommitted reservations do not consume additional pages.
+
+## Controller path
+
+The main loop samples SDL on the main thread. The editor suppresses pad input while open. USB0 exposes a protected register page with a writable device alias. Write completion handles register semantics. The main loop borrows registered physical memory for bounded control and periodic descriptor walks, writes the HCCA done list and releases the mapping lock before IRQ1 dispatch. Only one full-speed pad and small, contiguous general transfers are modeled.
+
 ## Video path
 
 1. The guest writes a pushbuffer, RAMIN and USER DMA registers. The worker synchronizes the selected channel and decodes a bounded number of packets per pass.
 2. RAMHT resolves handles within the active channel. DMA object permissions, alignment, ranges and packet completeness are checked. Method words are copied before any operation that might alias the pushbuffer. A rejected operation leaves GET at its header.
-3. Each channel owns its graphics registers, inline vertices, flip indices and pending surface. A clear validates both targets before writing either. Supported linear surfaces include R5G6B5, X8/A8R8G8B8, Z16 and Z24S8. Drawing is a limited pretransformed path for rectangular primitives with texture sampling, modulation, component masks, tests and selected blending.
-4. Sampling covers base-level swizzled or pitched 32-bit color, [DXT1](https://learn.microsoft.com/en-us/windows/win32/direct3d9/opaque-and-1-bit-alpha-textures), [DXT3 and DXT5](https://learn.microsoft.com/en-us/windows/win32/direct3d9/textures-with-alpha-channels). Pitched textures use texel coordinates. The other formats use normalized coordinates. Arbitrary vertex programs, combiners, lighting, mip selection and indexed 3D geometry are outside this path.
+3. Each channel owns its graphics registers, inline vertices, flip indices and pending surface. A clear validates both targets before writing either. Supported linear surfaces include R5G6B5, X8/A8R8G8B8, Z16 and Z24S8. Drawing is a limited pretransformed path for rectangles and split four-vertex primitives with texture sampling, modulation, component masks, tests and selected blending.
+4. Sampling covers base-level swizzled or pitched 32-bit color, swizzled alpha, [DXT1](https://learn.microsoft.com/en-us/windows/win32/direct3d9/opaque-and-1-bit-alpha-textures), [DXT3 and DXT5](https://learn.microsoft.com/en-us/windows/win32/direct3d9/textures-with-alpha-channels). Pitched textures use texel coordinates. The other formats use normalized coordinates. Arbitrary vertex programs, combiners, lighting, mip selection and indexed 3D geometry are outside this path.
 5. A flip copies the pending surface to an owned ARGB snapshot. Single-buffer clients can publish on completion of a submission. Vblank releases flip stalls. The worker exchanges only the latest completed image with the main thread. SDL performs upload, presentation and optional readback before the diagnostic overlay. Host FPS and guest flips measure different work.
 
 The [NV2A method definitions](https://github.com/XboxDev/nxdk/blob/master/lib/pbkit/nv_regs.h) are a reference for register values. Several state setters only retain their values. A successful register write alone does not establish that a draw mode is supported.
@@ -54,6 +62,8 @@ See [README](README.md) for build and launch commands and [STATUS](STATUS.md) fo
 
 | Test (`xbe-inspect/tests`) | Covers |
 | --- | --- |
+| `gamepad_tests`, `ohci_contract_tests` | Keyboard editing, virtual SDL controller, USB enumeration and transfer validation |
+| `xodk_tests`, `debugger_commands` | Kernel exports, memory limits, known digest vectors and optional GDB command loading |
 | `kernel_runtime_tests` | Threads, handles, dispatcher objects, time and unwinding |
 | `memory_contract_tests`, `physical_memory_contract_tests` | Virtual and physical memory services, DMA mappings |
 | `io_contract_tests`, `vfs_contract_tests` | Path resolution, file and device requests |

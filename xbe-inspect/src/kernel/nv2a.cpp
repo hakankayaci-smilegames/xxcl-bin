@@ -43,9 +43,9 @@ void nv2a_vblank() {
 static std::mutex frame_mutex;
 static Nv2aFrame latest_frame;
 
-Nv2aFrame nv2a_take_frame() {
+bool nv2a_take_frame(Nv2aFrame& destination) {
     std::lock_guard lock(frame_mutex);
-    return std::exchange(latest_frame, {});
+    return latest_frame.consume(destination);
 }
 
 static void* nv2a_worker_loop(void*) {
@@ -137,9 +137,9 @@ static void* nv2a_worker_loop(void*) {
                 user_dma_base + nv2a_user_dma_get_offset / sizeof(uint32_t),
                 user_dma_base + nv2a_user_dma_put_offset / sizeof(uint32_t),
                 fifo_dma_get, fifo_dma_put);
-            if (auto frame = graphics->take_frame(); !frame.pixels.empty()) {
+            if (graphics->has_frame()) {
                 std::lock_guard lock(frame_mutex);
-                latest_frame = std::move(frame);
+                graphics->take_frame(latest_frame);
             }
             draw_count.fetch_add(graphics->draws() - draws, std::memory_order_relaxed);
             flip_count.fetch_add(graphics->flips() - flips, std::memory_order_relaxed);

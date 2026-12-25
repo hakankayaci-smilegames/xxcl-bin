@@ -1,5 +1,5 @@
 #include "nv2a_blit.hpp"
-#include "nv2a_texture.hpp"
+#include "nv2a_scanline.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -29,13 +29,34 @@ bool nv2a_blit(const Nv2aImage& source, Nv2aImage target,
     };
     const auto left = bound(a.x, target.width), right = bound(b.x, target.width);
     const auto top = bound(a.y, target.height), bottom = bound(c.y, target.height);
+    if (left == right || top == bottom || !mask) return true;
     std::vector<Nv2aTap> columns(right - left);
+    bool contiguous = mask == UINT32_MAX;
     for (uint32_t x = left; x < right; ++x) {
         columns[x - left] = nv2a_tap(std::lerp(a.u, b.u, (x - a.x) / (b.x - a.x)), source.width, linear);
+        const auto& tap = columns[x-left];
+        contiguous &= tap.first == columns.front().first + (x-left) && !tap.weight;
     }
     for (uint32_t y = top; y < bottom; ++y) {
         const Nv2aTap v = nv2a_tap(std::lerp(a.v, c.v, (y - a.y) / (c.y - a.y)), source.height, linear);
         auto* row = target.pixels.data() + y * target.stride;
+        // No horizontal filtering or channel masking. A vertical scale
+        // needs at most two contiguous source rows, including clipped blits.
+        if (contiguous) {
+            const auto* first = source.pixels.data() + v.first * source.stride + columns.front().first;
+            auto* out = row + left;
+            const size_t count = right - left;
+            if (!v.weight) {
+                std::copy_n(first, count, out);
+            } else {
+                const auto* second = source.pixels.data() + v.second * source.stride + columns.front().first;
+                size_t i = 0;
+                for (; i + 4 <= count; i += 4)
+                    scanline::store(out+i, scanline::mix(scanline::load(first+i), scanline::load(second+i), v.weight));
+                for (; i < count; ++i) out[i] = nv2a_mix(first[i], second[i], v.weight);
+            }
+            continue;
+        }
         for (uint32_t x = left; x < right; ++x) {
             const uint32_t pixel = nv2a_sample(columns[x - left], v, [&](unsigned tx, unsigned ty) {
                 return source.pixels[ty * source.stride + tx];

@@ -13,6 +13,7 @@ class GuestDmaAccess {
 public:
     GuestDmaAccess();
     std::span<uint32_t> words(uint32_t address, size_t count) const;
+    std::span<uint8_t> physical(uint32_t address, size_t bytes) const;
 private:
     std::unique_lock<std::mutex> lock_;
 };

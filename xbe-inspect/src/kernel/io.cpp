@@ -1,3 +1,4 @@
+#include "xodk.hpp"
 #include "io.hpp"
 #include "nt_time.hpp"
 #include "vfs.hpp"
@@ -5,6 +6,7 @@
 #include "handles.hpp"
 #include "../kernel.hpp"
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
 #include <dirent.h>
@@ -18,6 +20,8 @@
 
 namespace xbe {
 namespace kernel {
+
+static const bool trace_calls = std::getenv("XXCL_TRACE_KERNEL") != nullptr;
 
 static constexpr NTSTATUS STATUS_SUCCESS = 0;
 static constexpr NTSTATUS STATUS_INVALID_PARAMETER = static_cast<NTSTATUS>(0xC000000D);
@@ -99,7 +103,7 @@ static int access_mode(uint32_t desired_access) {
 
 extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_NtClose(void* Handle) {
     xbe::record_kernel_call(187);
-    printf("[KERNEL] NtClose(Handle: %p) cagrildi.\n", Handle);
+    if (trace_calls) printf("[KERNEL] NtClose(Handle: %p) cagrildi.\n", Handle);
     const int error = close_kernel_handle(Handle);
     return error == 0 ? STATUS_SUCCESS :
            error == EBADF ? STATUS_INVALID_HANDLE : status_from_errno(error);
@@ -112,12 +116,12 @@ struct DirectoryCursor {
     ~DirectoryCursor() { if (stream) closedir(stream); }
 };
 
-static void* register_open_file(int fd, bool cdrom) {
+static void* register_open_file(int fd, bool cdrom, const std::string& path, uint32_t access) {
     struct stat st{};
     if (fstat(fd, &st) == 0 && S_ISDIR(st.st_mode)) {
         return register_file_handle(fd, cdrom, std::make_shared<DirectoryCursor>());
     }
-    return register_file_handle(fd, cdrom);
+    return register_file_handle(fd, cdrom, {}, (access & 0x10000) && !cdrom ? path : "");
 }
 
 extern "C" NTSTATUS __attribute__((stdcall)) xbox_NtQueryDirectoryFile(
@@ -210,13 +214,13 @@ extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_NtOpenFile(
     if ((OpenOptions & 0x00000001) != 0) flags |= O_DIRECTORY;
     const int fd = status == STATUS_SUCCESS ? open(linux_path.c_str(), flags | O_CLOEXEC) : -1;
     if (fd < 0 && status == STATUS_SUCCESS) status = status_from_errno(errno);
-    if (fd >= 0) *FileHandle = register_open_file(fd, vfs_is_cdrom_path(xbox_path));
+    if (fd >= 0) *FileHandle = register_open_file(fd, vfs_is_cdrom_path(xbox_path), linux_path, DesiredAccess);
     if (IoStatusBlock) {
         auto* iosb = static_cast<IO_STATUS_BLOCK*>(IoStatusBlock);
         iosb->Status = static_cast<uint32_t>(status);
         iosb->Information = status == STATUS_SUCCESS ? 1 : 0;
     }
-    printf("[KERNEL] NtOpenFile('%s' -> '%s') status: 0x%08X\n", xbox_path.c_str(), linux_path.c_str(), static_cast<uint32_t>(status));
+    if (trace_calls) printf("[KERNEL] NtOpenFile('%s' -> '%s') status: 0x%08X\n", xbox_path.c_str(), linux_path.c_str(), static_cast<uint32_t>(status));
     return status;
 }
 
@@ -240,7 +244,7 @@ extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_NtDeviceIoControlFile(
     const NTSTATUS status = xbox_device_control_dispatch(
         is_cdrom_handle(FileHandle), IoControlCode, InputBuffer, InputBufferLength,
         OutputBuffer, OutputBufferLength, static_cast<IO_STATUS_BLOCK*>(IoStatusBlock));
-    printf("[KERNEL] NtDeviceIoControlFile(Handle: %p, IOCTL: 0x%08X) status: 0x%08X\n",
+    if (trace_calls) printf("[KERNEL] NtDeviceIoControlFile(Handle: %p, IOCTL: 0x%08X) status: 0x%08X\n",
            FileHandle, IoControlCode, static_cast<uint32_t>(status));
     return status;
 }
@@ -253,7 +257,7 @@ extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_NtQueryVolumeInformationFi
     uint32_t FsInformationClass
 ) {
     xbe::record_kernel_call(218);
-    printf("[KERNEL] NtQueryVolumeInformationFile(Handle: %p, Class: %u, Length: %u) cagrildi.\n", FileHandle, FsInformationClass, Length);
+    if (trace_calls) printf("[KERNEL] NtQueryVolumeInformationFile(Handle: %p, Class: %u, Length: %u) cagrildi.\n", FileHandle, FsInformationClass, Length);
 
     if (get_fd(FileHandle) < 0) {
         set_io_status(static_cast<IO_STATUS_BLOCK*>(IoStatusBlock), STATUS_INVALID_HANDLE);
@@ -392,12 +396,12 @@ extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_NtCreateFile(
         return status;
     }
 
-    *FileHandle = register_open_file(fd, vfs_is_cdrom_path(xbox_path));
+    *FileHandle = register_open_file(fd, vfs_is_cdrom_path(xbox_path), linux_path, DesiredAccess);
     uintptr_t information = existed ? 1 : 2;
     if (existed && CreateDisposition == 0) information = 0;
     else if (existed && (CreateDisposition == 4 || CreateDisposition == 5)) information = 3;
     set_io_status(IoStatusBlock, STATUS_SUCCESS, information);
-    printf("[KERNEL] NtCreateFile('%s' -> '%s') opened handle %p\n", xbox_path.c_str(), linux_path.c_str(), *FileHandle);
+    if (trace_calls) printf("[KERNEL] NtCreateFile('%s' -> '%s') opened handle %p\n", xbox_path.c_str(), linux_path.c_str(), *FileHandle);
     return STATUS_SUCCESS;
 }
 
@@ -412,7 +416,7 @@ extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_NtReadFile(
     int64_t* ByteOffset
 ) {
     xbe::record_kernel_call(219);
-    printf("[KERNEL] NtReadFile -> Handle: %p, Length: %u\n", FileHandle, Length);
+    if (trace_calls) printf("[KERNEL] NtReadFile -> Handle: %p, Length: %u\n", FileHandle, Length);
 
     const int fd = get_fd(FileHandle);
     if (fd < 0 || (Length > 0 && !Buffer)) {
@@ -457,7 +461,7 @@ extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_IoCreateSymbolicLink(
     std::string link(SymbolicLinkName->Buffer, SymbolicLinkName->Length);
     std::string target(DeviceName->Buffer, DeviceName->Length);
     
-    printf("[KERNEL] IoCreateSymbolicLink -> Link: '%s' ===> Target: '%s'\n", link.c_str(), target.c_str());
+    if (trace_calls) printf("[KERNEL] IoCreateSymbolicLink -> Link: '%s' ===> Target: '%s'\n", link.c_str(), target.c_str());
     
     vfs_register_symlink(link, target);
     
@@ -473,7 +477,7 @@ extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_IoDeleteSymbolicLink(
     }
     
     std::string link(SymbolicLinkName->Buffer, SymbolicLinkName->Length);
-    printf("[KERNEL] IoDeleteSymbolicLink -> Link: '%s'\n", link.c_str());
+    if (trace_calls) printf("[KERNEL] IoDeleteSymbolicLink -> Link: '%s'\n", link.c_str());
     
     vfs_delete_symlink(link);
     
@@ -484,6 +488,60 @@ extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_IoDeleteSymbolicLink(
 
 
 
+
+
+extern "C" int32_t STD xbox_NtQueryFullAttributesFile(OBJECT_ATTRIBUTES* attrs, void* out) {
+    if (!out) return STATUS_INVALID_PARAMETER;
+    std::string path;
+    auto status = get_xbox_path(attrs, path);
+    if (status) return status;
+    auto host = vfs_translate_path(path);
+    if (host.empty()) return STATUS_OBJECT_PATH_NOT_FOUND;
+    struct stat st{};
+    if (stat(host.c_str(), &st)) return status_from_errno(errno);
+    auto ticks = [](timespec t) {
+        return unix_epoch_ticks + t.tv_sec * ticks_per_second + t.tv_nsec / 100;
+    };
+    const int64_t values[] = {ticks(st.st_ctim), ticks(st.st_atim), ticks(st.st_mtim),
+                              ticks(st.st_ctim), st.st_blocks * 512, st.st_size};
+    const uint32_t flags = S_ISDIR(st.st_mode) ? 0x10 : 0x80;
+    std::memcpy(out, values, sizeof(values));
+    std::memcpy(static_cast<char*>(out) + sizeof(values), &flags, sizeof(flags));
+    return 0;
+}
+
+extern "C" int32_t STD xbox_NtFlushBuffersFile(void* h, IO_STATUS_BLOCK* ios) {
+    FileHandleRecord f{};
+    NTSTATUS status = !lookup_file_handle(h, f) ? STATUS_INVALID_HANDLE :
+        f.cdrom ? STATUS_MEDIA_WRITE_PROTECTED : fsync(f.fd) ? status_from_errno(errno) : STATUS_SUCCESS;
+    set_io_status(ios, status);
+    return status;
+}
+
+extern "C" int32_t STD xbox_NtSetInformationFile(void* h, IO_STATUS_BLOCK* ios, void* info,
+                                                uint32_t length, uint32_t kind) {
+    FileHandleRecord f{};
+    int64_t n;
+    NTSTATUS status = STATUS_SUCCESS;
+    if (!lookup_file_handle(h, f)) status = STATUS_INVALID_HANDLE;
+    else if (kind == 13) { // FileDispositionInformation
+        if (!info || !length) status = STATUS_INFO_LENGTH_MISMATCH;
+        else if (f.cdrom) status = STATUS_MEDIA_WRITE_PROTECTED;
+        else if (!set_file_disposition(h, *static_cast<uint8_t*>(info) != 0)) status = STATUS_ACCESS_DENIED;
+    }
+    else if (kind != 14 && kind != 20) status = STATUS_INVALID_INFO_CLASS;
+    else if (!info || length < sizeof(n)) status = STATUS_INFO_LENGTH_MISMATCH;
+    else {
+        std::memcpy(&n, info, sizeof(n));
+        if (n < 0) status = STATUS_INVALID_PARAMETER;
+        else if (kind == 20 && f.cdrom) status = STATUS_MEDIA_WRITE_PROTECTED;
+        else if ((kind == 14 ? lseek(f.fd, n, SEEK_SET) : ftruncate(f.fd, n)) < 0)
+            status = status_from_errno(errno);
+    }
+    set_io_status(ios, status);
+    return status;
+}
+
 extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_NtQueryInformationFile(
     void* FileHandle,
     IO_STATUS_BLOCK* IoStatusBlock,
@@ -492,7 +550,7 @@ extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_NtQueryInformationFile(
     uint32_t FileInformationClass
 ) {
     xbe::record_kernel_call(211);
-    printf("[KERNEL] NtQueryInformationFile(Handle: %p, Class: %u, Length: %u) cagrildi.\n", FileHandle, FileInformationClass, Length);
+    if (trace_calls) printf("[KERNEL] NtQueryInformationFile(Handle: %p, Class: %u, Length: %u) cagrildi.\n", FileHandle, FileInformationClass, Length);
 
     const int fd = get_fd(FileHandle);
     if (fd < 0) {
@@ -509,6 +567,15 @@ extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_NtQueryInformationFile(
     if (fstat(fd, &stat_info) != 0) {
         const NTSTATUS status = status_from_errno(errno);
         set_io_status(IoStatusBlock, status);
+        return status;
+    }
+
+    if (FileInformationClass == 14) {
+        int64_t position = lseek(fd, 0, SEEK_CUR);
+        NTSTATUS status = Length < sizeof(position) ? STATUS_INFO_LENGTH_MISMATCH :
+                          position < 0 ? status_from_errno(errno) : STATUS_SUCCESS;
+        if (!status) std::memcpy(FileInformation, &position, sizeof(position));
+        set_io_status(IoStatusBlock, status, status ? 0 : sizeof(position));
         return status;
     }
 
@@ -614,7 +681,7 @@ extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_NtWriteFile(
         xbox_NtSetEvent(Event, nullptr);
     }
 
-    printf("[KERNEL] NtWriteFile -> Handle: %p (FD: %d), Boyut: %u, Yazilan: %zd bayt\n",
+    if (trace_calls) printf("[KERNEL] NtWriteFile -> Handle: %p (FD: %d), Boyut: %u, Yazilan: %zd bayt\n",
            FileHandle, fd, Length, bytes_written);
 
     return STATUS_SUCCESS;

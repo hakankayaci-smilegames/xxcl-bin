@@ -10,7 +10,7 @@ XXCL is an experimental compatibility layer that runs original Xbox executables 
 
 ## Status
 
-As of December 2026, a retail title (*Sega GT 2002*, PAL) boots from an extracted DVD directory through its publisher logos, the Sofdec/ADX splash and the full-motion intro video, and reaches the 640 × 480 **PRESS START BUTTON** title screen. Every frame is produced by the game's own NV2A command stream and presented through SDL2.
+As of December 2026, a retail title (*Sega GT 2002*, PAL) boots from an extracted DVD directory through its publisher logos, the Sofdec/ADX splash and the full-motion intro video, and accepts Start at the 640 × 480 title screen. Confirming **NEW GAME** reaches the mode menu. Indexed 3D draws still block further progress. Every frame is produced by the game's own NV2A command stream and presented through SDL2.
 
 | Area | State |
 | --- | --- |
@@ -19,7 +19,7 @@ As of December 2026, a retail title (*Sega GT 2002*, PAL) boots from an extracte
 | NV2A: PFIFO, RAMHT, DMA, clears, 2D/pretransformed draws, DXT textures | Working |
 | NV2A: general 3D (vertex programs, indexed geometry, lighting) | Not yet |
 | APU / GP DSP | Boots past startup, no audible output yet |
-| USB controller input | Next task |
+| USB controller input | One virtual XID pad via USB0, keyboard or SDL controller |
 
 Details, measurements and known issues: [STATUS.md](STATUS.md) (Turkish).
 
@@ -28,7 +28,7 @@ Details, measurements and known issues: [STATUS.md](STATUS.md) (Turkish).
 - Linux on x86-64 with 32-bit program support
 - A multilib C++20 compiler (GCC or Clang)
 - CMake 3.13 or newer
-- 32-bit SDL2 development files
+- 32-bit SDL2 and OpenSSL development files (Debian/Ubuntu packages `libsdl2-dev:i386` and `libssl-dev:i386`)
 - Python 3 (optional, enables the end-to-end tests)
 
 ## Build and test
@@ -43,7 +43,7 @@ ctest --test-dir xbe-inspect/build --output-on-failure
 
 ## Usage
 
-The `./xxcl` script runs `xbe-inspect/build/xbe-inspect`. Without `--run` it only prints the XBE header.
+The `./xxcl` script runs `xbe-inspect/build/xbe-inspect`. Pass an XBE without options to inspect its header. Use `./xxcl --controls` to edit the keyboard layout without a game.
 
 ### Try it without game files
 
@@ -63,19 +63,46 @@ XBE="/path/to/game/default.xbe"
 
 | Option | Meaning |
 | --- | --- |
+| `--check-imports` | List missing ordinals without executing guest code. Exit 0 means all resolve, 2 means missing imports, 1 means an error. |
 | `--run` | Execute the XBE (otherwise only inspect it) |
 | `--dvd-root DIR` | Read-only root of the `D:` drive. Defaults to `D` inside the HDD root |
 | `--hdd-root DIR` | Root for saves and settings. Defaults to `./hdd`. Use a fresh directory for tests |
 
 Press **F1** to toggle the diagnostics overlay (host FPS and guest `flips`). Unsupported GPU methods stop at their GET position and unimplemented kernel calls are reported by name and ordinal.
 
+### Keyboard and controller
+
+Run `./xxcl --controls` or press **F2** in game. Use the arrows to select an action, press **Enter** and then the desired key. A key already in use swaps assignments. **Esc** cancels capture or closes the panel. **F3** restores the defaults. Changes save immediately to `$XDG_CONFIG_HOME/xxcl/keyboard.ini` or `~/.config/xxcl/keyboard.ini`. The panel sends neutral input while the game continues running.
+
+| Xbox control | Default physical keys |
+| --- | --- |
+| Start / Back | Enter / Backspace |
+| D-pad | Arrow keys |
+| A / B / X / Y | Z / X / C / V |
+| Left / right trigger | Q / E |
+| Black / White | 1 / 2 |
+| Left stick (LS) / right stick (RS) | WASD / IJKL |
+| Left / right stick click | Left Shift / Right Shift |
+
+Keyboard stick directions and triggers use full travel. The first SDL game controller shares port 1 with the keyboard and supplies analog stick and trigger values. Right and left shoulder buttons map to Black and White. No rumble output yet.
+
+### Compatibility checks
+
+See the [fork review](docs/FORK_REVIEW.md) for the XODK port and its limits. The loader test runs a generated 105-import XBE. To inspect threads, use `gdb -x xbe-inspect/xxcl.gdb --args xbe-inspect/build/xbe-inspect ...` with your normal launch arguments. The commands `xxcl-threads` and `xxcl-pc` show thread stacks and the selected instruction. The script passes SIGSEGV to XXCL for MMIO. GDB can also stop on the single-step SIGTRAP used by MMIO.
+
 ### Environment variables
 
 | Variable | Effect |
 | --- | --- |
+| `XXCL_KEYMAP=path` | Override the keyboard settings file |
+| `XXCL_PAD_REPLAY=path` | Replay rows of elapsed decimal milliseconds and a hexadecimal button mask, e.g. `1000 10` presses Start and `1300 0` releases it. Bits 0–7 are Up, Down, Left, Right, Start, Back, LS, RS. Bits 8–15 are A, B, X, Y, Black, White, LT, RT. |
+| `XXCL_TRACE_USB=1` | Trace enumeration, failures and changing input reports |
+| `XXCL_TRACE_MEMORY=1` | Log guest memory statistics when queried |
+| `XXCL_TRACE_DRAW=1` | Show state and at most 64 inline words at the first failed begin/end per channel |
 | `XXCL_TRACE_GPU=1` | Detailed PFIFO/method trace |
 | `XXCL_TRACE_APU=1` | Log APU MMIO writes |
 | `XXCL_CAPTURE_FRAME=file.bmp` | Save one presented frame as BMP |
+| `XXCL_CAPTURE_INTERVAL=N` | With a capture path, save another BMP every N flips as `path.flip.bmp` until exit. Limit run time to bound disk use. |
 | `XXCL_CAPTURE_FLIP=N` | Capture no earlier than guest flip N |
 | `XXCL_CAPTURE_DRAW=N` | Capture no earlier than N completed draws |
 | `XXCL_CAPTURE_NONBLACK=1` | Skip all-black frames |

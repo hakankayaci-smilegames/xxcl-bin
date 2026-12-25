@@ -1,3 +1,4 @@
+#include "ohci.hpp"
 #include <atomic>
 #include <sys/mman.h>
 #include <cerrno>
@@ -88,6 +89,14 @@ extern "C" uint32_t __attribute__((__stdcall__)) xbox_HalReadWritePCISpace(
 ) {
     xbe::record_kernel_call(46);
     if (!Buffer || Length == 0) return 0;
+    // The northbridge PLL is not part of NV2A's PCI config. XODK derives
+    // the 133.33 MHz front-side bus from a 16.67 MHz crystal times eight.
+    if (BusNumber == 0 && SlotNumber == 0x60 && RegisterNumber == 0x6c &&
+        Length == 4 && !WritePCISpace) {
+        constexpr uint32_t pll = (8u << 8) | 1u;
+        memcpy(Buffer, &pll, sizeof(pll));
+        return sizeof(pll);
+    }
     init_nv2a_pci_space();
 
     if (RegisterNumber >= 256 || Length > 256 - RegisterNumber) {
@@ -131,7 +140,7 @@ bool hal_init_mmio() {
         std::fprintf(stderr, "[HAL] Cannot reserve MMIO at 0x%08X\n", base);
         return false;
     };
-    return map(0xFED00000, 0x10000) && map(0xFEC00000, 0x10000) &&
+    return ohci_init() && map(0xFEC00000, 0x10000) &&
            map(0xFE800000, 0x80000) && mmio_initialize_interrupt_controller() && apu_initialize();
 }
 

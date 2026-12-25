@@ -1,3 +1,4 @@
+#include "ram.hpp"
 #include "mm.hpp"
 #include "../kernel.hpp"
 #include "guest_dma_memory.hpp"
@@ -10,6 +11,8 @@
 
 namespace xbe::kernel {
 namespace {
+
+static const bool trace_calls = std::getenv("XXCL_TRACE_KERNEL") != nullptr;
 
 struct Allocation {
     size_t bytes;
@@ -37,6 +40,7 @@ extern "C" void __attribute__((stdcall)) xbox_MmFreeContiguousMemory(void* addre
     // Wait for in-flight DMA accesses before revoking any view.
     physical_memory_unregister(base);
     allocations.erase(it);
+    release_ram(RamUse::contiguous, allocation.bytes);
     if (allocation.shared) release_guest_dma_memory(base, allocation.bytes);
     else std::free(base);
 }
@@ -48,31 +52,8 @@ extern "C" void* __attribute__((__stdcall__)) xbox_MmClaimGpuInstanceMemory(
     xbe::record_kernel_call(168);
     if (!NumberOfBytes || NumberOfBytes > UINT32_MAX - 4095) return nullptr;
 
-    void* ptr = nullptr;
-    
-    size_t alloc_size = (NumberOfBytes + 4095) & ~4095;
-    int res = posix_memalign(&ptr, 4096, alloc_size);
-
-    if (res != 0 || !ptr) {
-        if (AllocationType) *AllocationType = 0;
-    printf("[KERNEL] MmClaimGpuInstanceMemory -> posix_memalign basarisiz! (Boyut: %zu)\n", NumberOfBytes);
-        return nullptr;
-    }
-
-    memset(ptr, 0, alloc_size);
-    if (!physical_memory_register(ptr, alloc_size, 4096, 0, 0)) {
-        free(ptr);
-        if (AllocationType) *AllocationType = 0;
-        return nullptr;
-    }
-
     if (AllocationType) *AllocationType = 0;
-    std::lock_guard lock(allocations_mutex);
-    allocations.emplace(ptr, Allocation{alloc_size, false});
-    printf("[KERNEL] MmClaimGpuInstanceMemory -> Boyut: %zu bayt, AllocType: %p => Donen Ptr: %p\n",
-           NumberOfBytes, AllocationType, ptr);
-
-    return ptr;
+    return xbox_MmAllocateContiguousMemory(NumberOfBytes);
 }
 
 extern "C" void* __attribute__((__stdcall__)) xbox_MmAllocateContiguousMemoryEx(
@@ -91,22 +72,25 @@ extern "C" void* __attribute__((__stdcall__)) xbox_MmAllocateContiguousMemoryEx(
     }
 
     size_t alloc_size = (NumberOfBytes + 4095) & ~4095;
+    if (!charge_ram(RamUse::contiguous, alloc_size)) return nullptr;
     std::lock_guard lock(allocations_mutex);
     void* ptr = allocate_guest_dma_memory(alloc_size, align);
 
     if (!ptr) {
+        release_ram(RamUse::contiguous, alloc_size);
         printf("[KERNEL] MmAllocateContiguousMemoryEx -> Xbox DMA adres araliginda tahsis basarisiz oldu.\n");
         return nullptr;
     }
 
     if (!physical_memory_register(ptr, alloc_size, align,
                                   LowestAcceptableAddress, HighestAcceptableAddress)) {
+        release_ram(RamUse::contiguous, alloc_size);
         release_guest_dma_memory(ptr, alloc_size);
         return nullptr;
     }
 
     allocations.emplace(ptr, Allocation{alloc_size, true});
-    printf("[KERNEL] MmAllocateContiguousMemoryEx -> Boyut: %zu (0x%zX), Align: 0x%X, Protect: 0x%X => Ptr: %p\n",
+    if (trace_calls) printf("[KERNEL] MmAllocateContiguousMemoryEx -> Boyut: %zu (0x%zX), Align: 0x%X, Protect: 0x%X => Ptr: %p\n",
            NumberOfBytes, NumberOfBytes, Alignment, ProtectionType, ptr);
 
     return ptr;
@@ -114,7 +98,7 @@ extern "C" void* __attribute__((__stdcall__)) xbox_MmAllocateContiguousMemoryEx(
 
 extern "C" void* __attribute__((__stdcall__)) xbox_MmAllocateContiguousMemory(size_t NumberOfBytes) {
     xbe::record_kernel_call(165);
-    printf("[KERNEL] MmAllocateContiguousMemory cagrildi -> Boyut: %zu (0x%zX) bayt\n", NumberOfBytes, NumberOfBytes);
+    if (trace_calls) printf("[KERNEL] MmAllocateContiguousMemory cagrildi -> Boyut: %zu (0x%zX) bayt\n", NumberOfBytes, NumberOfBytes);
 
     if (NumberOfBytes == 0 || NumberOfBytes > 0x10000000) {
         return nullptr;
@@ -123,7 +107,9 @@ extern "C" void* __attribute__((__stdcall__)) xbox_MmAllocateContiguousMemory(si
     void* ptr = nullptr;
     
     size_t alloc_size = (NumberOfBytes + 4095) & ~4095;
+    if (!charge_ram(RamUse::contiguous, alloc_size)) return nullptr;
     if (posix_memalign(&ptr, 4096, alloc_size) != 0) {
+        release_ram(RamUse::contiguous, alloc_size);
 
         printf("[KERNEL] MmAllocateContiguousMemory basarisiz! (posix_memalign hatasi)\n");
         return nullptr;
@@ -131,6 +117,7 @@ extern "C" void* __attribute__((__stdcall__)) xbox_MmAllocateContiguousMemory(si
 
     memset(ptr, 0, alloc_size);
     if (!physical_memory_register(ptr, alloc_size, 4096, 0, 0)) {
+        release_ram(RamUse::contiguous, alloc_size);
         free(ptr);
         return nullptr;
     }
@@ -145,7 +132,7 @@ extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_MmPersistContiguousMemory(
     uint8_t Persist
 ) {
     xbe::record_kernel_call(178);
-    printf("[KERNEL] MmPersistContiguousMemory(BaseAddress: %p, Size: %u, Persist: %u) cagrildi.\n", BaseAddress, NumberOfBytes, Persist);
+    if (trace_calls) printf("[KERNEL] MmPersistContiguousMemory(BaseAddress: %p, Size: %u, Persist: %u) cagrildi.\n", BaseAddress, NumberOfBytes, Persist);
     
     // Nothing to do for persistence on our high-level Linux wrapper
     return 0; // STATUS_SUCCESS
@@ -159,7 +146,7 @@ extern "C" void __attribute__((__stdcall__)) xbox_MmLockUnlockBufferPages(
     xbe::record_kernel_call(175);
     // Since our emulator uses virtual memory mapped directly, we don't strictly need to lock pages in physical RAM.
     // We can just ignore this or implement mlock/munlock if necessary.
-    printf("[KERNEL] MmLockUnlockBufferPages(Addr: %p, Size: %u, Unlock: %u) cagrildi.\n", BaseAddress, NumberOfBytes, UnlockPages);
+    if (trace_calls) printf("[KERNEL] MmLockUnlockBufferPages(Addr: %p, Size: %u, Unlock: %u) cagrildi.\n", BaseAddress, NumberOfBytes, UnlockPages);
 }
 
 extern "C" uint32_t __attribute__((__stdcall__)) xbox_MmGetPhysicalAddress(void* BaseAddress) {
@@ -179,7 +166,7 @@ extern "C" uint32_t __attribute__((__stdcall__)) xbox_MmGetPhysicalAddress(void*
             phys = xbe::kernel::physical_memory_map_page(BaseAddress);
         }
     }
-    printf("[KERNEL] MmGetPhysicalAddress(Addr: %p) -> Phys: 0x%08X\n", BaseAddress, phys);
+    if (trace_calls) printf("[KERNEL] MmGetPhysicalAddress(Addr: %p) -> Phys: 0x%08X\n", BaseAddress, phys);
     return phys;
 }
 

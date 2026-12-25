@@ -1,3 +1,6 @@
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include "nv2a_raster.hpp"
 #include "nv2a_graphics.hpp"
 #include "physical_memory.hpp"
@@ -166,8 +169,19 @@ Nv2aResult Nv2aGraphics::execute(const Nv2aMemory& memory, const Nv2aMethodPacke
                 primitive_ = value;
                 return Nv2aResult::executed;
             }
-            if (value != 0 || !primitive_ || (primitive_ == 9 && vertex_count_ != 4)) return Nv2aResult::unsupported;
-            const auto result = draw(memory);
+            const auto result = value || !primitive_ || (primitive_ == 9 && vertex_count_ != 4)
+                ? Nv2aResult::unsupported : draw(memory);
+            if (result != Nv2aResult::executed && !traced_failure_ && std::getenv("XXCL_TRACE_DRAW")) {
+                traced_failure_ = true;
+                std::fprintf(stderr, "[DRAW] begin/end=%u primitive=%u words=%zu\n", value, primitive_, inline_words_.size());
+                for (unsigned method : {0x200,0x204,0x208,0x20c,0x210,0x300,0x304,0x30c,0x32c,0x344,0x348,
+                        0x350,0x354,0x358,0x1b00,0x1b04,0x1b0c,0x1b10,0x1b14,0x1b1c,0x1e94,0x1e98})
+                    std::fprintf(stderr, "[DRAW] %04X=%08X\n", method, kelvin_[method/4]);
+                for (unsigned i = 0; i < 16; ++i)
+                    std::fprintf(stderr, "[DRAW] attr%u=%08X\n", i, kelvin_[0x1760/4+i]);
+                for (size_t i = 0; i < inline_words_.size() && i < 64; ++i)
+                    std::fprintf(stderr, "[DRAW] v%zu=%08X %g\n", i, inline_words_[i], std::bit_cast<float>(inline_words_[i]));
+            }
             if (result == Nv2aResult::executed) primitive_ = 0;
             return result;
         }
@@ -341,8 +355,9 @@ Nv2aResult Nv2aGraphics::draw(const Nv2aMemory& memory) {
     const uint32_t texture = reg(0x1B04), context = texture & 3;
     const uint32_t color = (texture >> 8) & 0xFF;
     const uint32_t rgb = reg(format) & 15;
-    if (!(reg(0x1B0C) & (1u << 30)) || (context != 1 && context != 2) ||
-        (texture & 0xF0) != 0x20 ||
+    const bool textured = reg(0x1B0C) & (1u << 30);
+    if ((textured && ((context != 1 && context != 2) || (texture & 0xF0) != 0x20)) ||
+        (!textured && (primitive_ != 8 || ((reg(0x1B4C) | reg(0x1B8C) | reg(0x1BCC)) & (1u << 30)))) ||
         (reg(format) & 0xFF00) != 0x100 || (rgb != 4 && rgb != 5 && rgb != 8) ||
         reg(0x32C) ||
         (reg(clip_x) & 0xFFFF) || (reg(clip_y) & 0xFFFF)) return Nv2aResult::unsupported;
@@ -360,18 +375,25 @@ Nv2aResult Nv2aGraphics::draw(const Nv2aMemory& memory) {
     const uint32_t handle = reg(context == 1 ? 0x184 : 0x188);
     if (primitive_ == 6 || primitive_ == 8) {
         const Nv2aInlineLayout layout{primitive_ == 6, (reg(0x1770) & 0xFF) == 0x40};
+        const bool rgba = (reg(0x176C) & 0xff) == 0x42 && (reg(0x1784) & 0xff) == 0x42;
         for (unsigned attribute = 0; attribute < 16; ++attribute) {
             const auto field = reg(0x1760 + 4 * attribute) & 0xFF;
-            const uint32_t expected = attribute == 0 ? 0x42 : attribute == 3 ? 0x40 :
+            const uint32_t expected = attribute == 0 || (rgba && (attribute == 3 || attribute == 9)) ? 0x42 : attribute == 3 ? 0x40 :
                                       attribute == 4 && layout.specular ? 0x40 : attribute == 9 ? 0x22 : 0;
             if (expected ? field != expected : (field & 0xF0) != 0) return Nv2aResult::unsupported;
         }
         const bool blend = reg(0x304) && (reg(0x344) != 1 || reg(0x348) != 0);
-        if ((blend && (reg(0x344) != 0x302 || reg(0x348) != 0x303)) ||
+        const bool additive = blend && reg(0x348) == 1; // SRC_ALPHA + ONE
+        if ((blend && (reg(0x344) != 0x302 || (!additive && reg(0x348) != 0x303))) ||
             (reg(0x304) && reg(0x350) != 0x8006)) return Nv2aResult::unsupported;
         Nv2aTexture source{static_cast<TextureFormat>(color), 1u << ((texture >> 20) & 15),
                            1u << ((texture >> 24) & 15), {}, ((reg(0x1B14) >> 16) & 0xFF) > 1};
-        if (source.pitched()) {
+        // With texture stages disabled, the diffuse color alone supplies
+        // the fragment. Use the identity texel for the modulation path.
+        static constexpr uint32_t white[] = {0xFFFFFFFF};
+        if (!textured) {
+            source = {TextureFormat::argb, 1, 1, white, false};
+        } else if (source.pitched()) {
             const auto bytes = reg(0x1B10) >> 16;
             if (bytes % 4) return Nv2aResult::invalid;
             source.width = reg(0x1B1C) >> 16;
@@ -379,7 +401,7 @@ Nv2aResult Nv2aGraphics::draw(const Nv2aMemory& memory) {
             source.stride = bytes / 4;
         }
         if (!source.word_count()) return Nv2aResult::unsupported;
-        source.data = memory.dma_range(handle, reg(0x1B00), source.word_count(), false);
+        if (textured) source.data = memory.dma_range(handle, reg(0x1B00), source.word_count(), false);
         if (source.data.empty()) return Nv2aResult::unmapped;
         Nv2aImage depth{};
         if (reg(0x30C)) {
@@ -387,9 +409,33 @@ Nv2aResult Nv2aGraphics::draw(const Nv2aMemory& memory) {
             depth = image(reg(dma_zeta), reg(zeta_offset), reg(pitch) >> 16, target.width, target.height, true);
             if (depth.pixels.empty()) return Nv2aResult::unmapped;
         }
+        // Two unique-factor stages. First modulate texture 0 by diffuse.
+        // Then sum spare0 * 1 and stage 1 constant 0 * 1 into spare0.
+        // Ignore stale factor data when another combiner is selected.
+        const bool add_constant = reg(0x1E60) == 0x11102 &&
+            reg(0xAC0) == 0x08040000 && reg(0xAC4) == 0x0C200120 &&
+            reg(0x1E40) == 0xC00 && reg(0x1E44) == 0xC00;
         const Nv2aRasterState state{target, depth, mask, reg(0x300) ? reg(0x33C) : 0x207,
-                                    reg(0x340) & 255, reg(0x354), reg(0x35C) != 0, blend};
-        if (!nv2a_draw_quads(state, inline_words_, layout, source)) return Nv2aResult::unsupported;
+                                    reg(0x340) & 255, reg(0x354), reg(0x35C) != 0, blend,
+                                    add_constant ? reg(0xA64) & 0xFFFFFF : 0, additive};
+        std::vector<uint32_t> packed;
+        if (rgba) {
+            // XODK immediate mode emits XYZW, RGBA and STRQ as floats.
+            if (layout.specular || inline_words_.size() % 12) return Nv2aResult::unsupported;
+            packed.reserve(inline_words_.size() / 12 * 7);
+            for (size_t i = 0; i < inline_words_.size(); i += 12) {
+                const auto* v = inline_words_.data() + i;
+                if (std::bit_cast<float>(v[11]) != 1.0f) return Nv2aResult::unsupported;
+                uint32_t diffuse = 0;
+                for (unsigned channel : {7u, 4u, 5u, 6u}) {
+                    const float f = std::bit_cast<float>(v[channel]);
+                    if (!std::isfinite(f)) return Nv2aResult::invalid;
+                    diffuse = (diffuse << 8) | static_cast<uint32_t>(std::clamp(f, 0.f, 1.f)*255.f + .5f);
+                }
+                packed.insert(packed.end(), {v[0], v[1], v[2], v[3], diffuse, v[8], v[9]});
+            }
+        }
+        if (!nv2a_draw_quads(state, rgba ? packed : inline_words_, layout, source)) return Nv2aResult::unsupported;
     } else {
         if (reg(0x304) || reg(0x30C) || (color != 0x12 && color != 0x1E)) return Nv2aResult::unsupported;
         const auto source = image(handle, reg(0x1B00), reg(0x1B10) >> 16,
@@ -403,8 +449,12 @@ Nv2aResult Nv2aGraphics::draw(const Nv2aMemory& memory) {
     return Nv2aResult::executed;
 }
 
-Nv2aFrame Nv2aGraphics::take_frame() {
-    return std::exchange(frame_, {});
+bool Nv2aFrame::consume(Nv2aFrame& destination) {
+    if (!width) return false;
+    std::swap(*this, destination);
+    width = height = 0;
+    flip = draws = 0;
+    return true;
 }
 
 } // namespace xbe::kernel

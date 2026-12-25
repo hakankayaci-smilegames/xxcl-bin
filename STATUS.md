@@ -1,5 +1,12 @@
 # XXCL geliştirme durumu
 
+## 22 Aralık 2026
+
+- *Sega GT 2002* PAL sürümünde USB0 üzerinden sanal XID kumandası tanındı. SDL klavye olaylarıyla Enter, **NEW GAME** ve mod menüsüne ulaştırdı. Aşağı okla Quick Battle, Chronicle Mode, Time Attack, Replay Studio ve Save/Load seçenekleri görüntülendi. Fiziksel kumanda denenmedi.
+- `./xxcl --controls` veya F2 ile 24 tuş düzenlenebilir. Ayrıntılar [kullanım kılavuzunda](README.md#keyboard-and-controller).
+- RelWithDebInfo ile 17/17 CTest hedefi geçti. Üretilen 105 içe aktarmalı XBE, istenen 37 simgeyi de çözüyor ve iş parçacığından kapanış çağrısına ulaşıyor. Gerçek oyun dosyasında hâlâ 121 simgenin 23 tanesi eksik. [Çatal incelemesi](docs/FORK_REVIEW.md) kapsamı açıklıyor.
+- Küçük metinlerde eksik pikseller var. Save/Load sonrasında kaynak alfa ve hedef ONE karışımı kullanan şerit çizimi `SET_BEGIN_END` komutunda durdu. Bir başka koşuda mod seçiminden sonra `ARRAY_ELEMENT16` komutunda durdu. Yarış ve duyulabilir ses doğrulanmadı.
+
 ## 18 Aralık 2026
 
 İlk gerçek oyun görüntüsüne ulaşıldı. *Sega GT 2002* Avrupa sürümü, çıkarılmış DVD dizini ve boş geçici HDD ile başlatıldı. SEGA, WOW Entertainment, Sofdec/ADX ekranları, hareketli giriş videosu ve **PRESS START BUTTON** başlık ekranı görüldü. Oyun video dosyasını kendi okuyor ve çözüyor. XXCL oyunun GPU komutlarını yürütüyor.

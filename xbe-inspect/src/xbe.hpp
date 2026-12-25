@@ -109,5 +109,6 @@ struct ParseResult {
 };
 
 ParseResult parse_file(const std::string& filepath);
+std::string display_title(const ParseResult& image, const std::string& filepath);
 
 } // namespace xbe

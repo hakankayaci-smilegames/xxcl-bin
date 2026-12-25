@@ -118,15 +118,18 @@ uint32_t physical_memory_from_host(const void* host_address) {
 }
 
 void* physical_memory_to_host(uint32_t physical_address, size_t size) {
-    if (size == 0) return nullptr;
-    std::lock_guard<std::mutex> lock(regions_mutex);
+    return GuestDmaAccess{}.physical(physical_address, size).data();
+}
+
+std::span<uint8_t> GuestDmaAccess::physical(uint32_t physical_address, size_t size) const {
+    if (size == 0) return {};
     auto after = regions_by_physical.upper_bound(physical_address);
-    if (after == regions_by_physical.begin()) return nullptr;
+    if (after == regions_by_physical.begin()) return {};
     const auto& region = std::prev(after)->second;
-    if (physical_address < region.physical_start) return nullptr;
+    if (physical_address < region.physical_start) return {};
     const size_t offset = physical_address - region.physical_start;
-    if (offset >= region.size || size > region.size - offset) return nullptr;
-    return reinterpret_cast<void*>(region.host_start + offset);
+    if (offset >= region.size || size > region.size - offset) return {};
+    return {reinterpret_cast<uint8_t*>(region.host_start + offset), size};
 }
 
 void* physical_memory_to_host_dma_alias(uint32_t dma_address, size_t size) {

@@ -1,3 +1,8 @@
+#include "kernel/ram.hpp"
+#include "video/gamepad.hpp"
+#include "kernel/ohci.hpp"
+#include "kernel/exports.hpp"
+#include "kernel/xodk.hpp"
 #include "kernel/mmio.hpp"
 #include "kernel/dispatcher.hpp"
 #include "kernel/nt_time.hpp"
@@ -8,9 +13,13 @@
 #include "kernel/nv2a.hpp"
 #include "kernel/vfs.hpp"
 #include "video/window.hpp"
+#include "xxcl_version.hpp"
+#include <filesystem>
+#include <unistd.h>
 #include <iostream>
 #include <iomanip>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <algorithm>
 
@@ -36,13 +45,43 @@ void print_str_row(const std::string& label, const std::string& value, const std
 int main(int argc, char* argv[]) {
     setvbuf(stdout, NULL, _IONBF, 0);
     setvbuf(stderr, NULL, _IONBF, 0);
-    bool run_mode = false;
+    if (argc == 1 || (argc == 2 && std::string_view(argv[1]) == "--launcher")) {
+        // The launcher stays outside the i386 process that runs the guest.
+        std::error_code error;
+        const auto binary = std::filesystem::read_symlink("/proc/self/exe", error);
+        const auto script = binary.parent_path() / "launcher.py";
+        if (!error && std::filesystem::is_regular_file(script, error)) {
+            execlp("python3", "python3", "-B", script.c_str(), binary.c_str(), nullptr);
+            std::cerr << "Başlatıcı için Python 3 gerekiyor.\n";
+        } else {
+            std::cerr << "launcher.py bulunamadı. XXCL'yi yeniden derleyin.\n";
+        }
+        return 1;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--version") {
+        std::cout << "XXCL " << xxcl_version << '\n';
+        return 0;
+    }
+    if (argc == 3 && std::string_view(argv[1]) == "--title") {
+        const auto image = xbe::parse_file(argv[2]);
+        if (!image.valid) {
+            std::cerr << image.error_message << '\n';
+            return 1;
+        }
+        std::cout << xbe::display_title(image, argv[2]) << '\n';
+        return 0;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--controls") {
+        return xbe::video::video_edit_controls();
+    }
+    bool run_mode = false, check_imports = false;
     std::string filepath;
     std::string hdd_root, dvd_root;
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
-        if (arg == "--run") {
+        if (arg == "--check-imports") check_imports = true;
+        else if (arg == "--run") {
             run_mode = true;
         } else if (arg == "--hdd-root" || arg == "--dvd-root") {
             if (i + 1 >= argc) {
@@ -57,7 +96,7 @@ int main(int argc, char* argv[]) {
 
     if (filepath.empty()) {
         std::cerr << RED << "Hata: XBE dosyasi belirtilmedi.\n" << RESET
-                  << "Kullanim: " << argv[0] << " <dosya.xbe> [--run] [--hdd-root path] [--dvd-root path]\n";
+                  << "Kullanim: " << argv[0] << " --controls\n" << argv[0] << " <dosya.xbe> [--run | --check-imports] [--hdd-root path] [--dvd-root path]\n";
         return 1;
     }
     auto res = xbe::parse_file(filepath);
@@ -65,6 +104,18 @@ int main(int argc, char* argv[]) {
     if (!res.valid) {
         std::cerr << RED << "[XBE PARSE HATASI] " << res.error_message << RESET << "\n";
         return 1;
+    }
+
+    if (check_imports) {
+        size_t missing = 0;
+        for (auto ordinal : res.kernel_imports) {
+            if (xbe::kernel::get_kernel_export(ordinal)) continue;
+            ++missing;
+            const char* name = xbe::kernel::get_kernel_export_name(ordinal);
+            std::cout << ordinal << " " << (name ? name : "Unknown") << "\n";
+        }
+        std::cout << missing << " missing of " << res.kernel_imports.size() << " imports\n";
+        return missing ? 2 : 0;
     }
 
     std::cout << "\n" << CYAN << "=== XBE INsPECTOR ===" << RESET << "\n\n";
@@ -126,6 +177,11 @@ int main(int argc, char* argv[]) {
     std::cout << std::endl;
 
     if (run_mode) {
+        xbe::kernel::set_guest_image_name(filepath);
+        if (!xbe::kernel::set_image_bytes(res.image_size)) {
+            std::cerr << "[MM] Image exceeds 64 MiB of guest RAM.\n";
+            return 1;
+        }
         std::cout << YELLOW << "\n[Baslatiliyor...]" << RESET << "\n";
         if (!dvd_root.empty()) xbe::kernel::vfs_set_dvd_root(dvd_root);
         if (!hdd_root.empty()) xbe::kernel::vfs_set_host_root(hdd_root);
@@ -135,7 +191,9 @@ int main(int argc, char* argv[]) {
         }
         if (!xbe::kernel::nv2a_init_mmio()) return 1;
         if (!xbe::kernel::hal_init_mmio()) return 1;
-        if (!xbe::video::video_init_window(640, 480) || !xbe::kernel::nv2a_start_worker()) return 1;
+        const auto title = xbe::display_title(res, filepath) + " — XXCL " + xxcl_version;
+        std::cout << "[XXCL] " << title << '\n';
+        if (!xbe::video::video_init_window(640, 480, title.c_str()) || !xbe::kernel::nv2a_start_worker()) return 1;
         if (!xbe::load_and_run(res, filepath)) {
             xbe::kernel::nv2a_stop_worker();
             return 1;
@@ -143,10 +201,22 @@ int main(int argc, char* argv[]) {
         using namespace std::chrono;
         constexpr auto period = nanoseconds(1000000000 / 60);
         auto next_frame = steady_clock::now();
+        xbe::kernel::OhciClock usb(next_frame);
+        xbe::kernel::GamepadReport pad{0,20};
+        bool pad_read = false;
         while (true) {
             const auto ticks = xbe::kernel::interrupt_ticks();
             xbe::kernel::update_tick_count(ticks);
             xbe::kernel::dispatch_due_timers(ticks);
+            for (auto due = usb.due(steady_clock::now()); due; --due) {
+                const auto frame = xbe::kernel::ohci_frame(pad);
+                pad_read |= frame.input_read;
+                if (frame.irq) {
+                    xbe::kernel::dispatch_interrupt(0x31);
+                    // Let the guest requeue a transfer before the next slot.
+                    if (due > 1) xbe::kernel::dispatch_pending_dpcs();
+                }
+            }
             const auto now = steady_clock::now();
             const bool vblank = now >= next_frame;
             if (vblank) {
@@ -156,8 +226,12 @@ int main(int argc, char* argv[]) {
                 if (next_frame <= now) next_frame = now + period;
             }
             xbe::kernel::dispatch_pending_dpcs();
-            if (vblank) xbe::video::video_poll_events();
-            std::this_thread::sleep_until(std::min(next_frame, now + milliseconds(1)));
+            if (vblank) {
+                xbe::video::video_poll_events();
+                pad = xbe::video::poll_gamepad(pad_read);
+                pad_read = false;
+            }
+            std::this_thread::sleep_until(std::min(next_frame, usb.next()));
         }
     }
     return 0;

@@ -1,4 +1,7 @@
+#include "xodk.hpp"
 #include "handles.hpp"
+#include "vfs.hpp"
+#include <cstring>
 
 #include <cerrno>
 #include <cstdint>
@@ -19,6 +22,7 @@ struct HandleRecord {
     FileHandleRecord file;
     pthread_t pthread;
     std::shared_ptr<Event> event{};
+    std::shared_ptr<std::string> link{};
 };
 
 struct ThreadReference {
@@ -40,8 +44,8 @@ void* allocate_handle(const HandleRecord& record) {
 
 } // namespace
 
-void* register_file_handle(int fd, bool cdrom, std::shared_ptr<DirectoryCursor> cursor) {
-    return allocate_handle({nullptr, {fd, cdrom, std::move(cursor)}, {}});
+void* register_file_handle(int fd, bool cdrom, std::shared_ptr<DirectoryCursor> cursor, std::string delete_path) {
+    return allocate_handle({nullptr, {fd, cdrom, std::move(cursor), std::move(delete_path)}, {}});
 }
 
 void* register_thread_handle(pthread_t thread, std::shared_ptr<ThreadObject> object) {
@@ -195,7 +199,7 @@ extern "C" int32_t __attribute__((stdcall)) xbox_NtCreateEvent(
 extern "C" int32_t __attribute__((stdcall)) xbox_NtClearEvent(void* handle) {
     std::lock_guard lock(g_handles_mutex);
     const auto it = g_handles.find(handle);
-    if (it == g_handles.end() || !it->second.event) return static_cast<int32_t>(0xC0000008);
+    if (it == g_handles.end() || !it->second.event || it->second.event->type == 5) return static_cast<int32_t>(0xC0000008);
     clear_event(*it->second.event);
     return 0;
 }
@@ -203,7 +207,7 @@ extern "C" int32_t __attribute__((stdcall)) xbox_NtClearEvent(void* handle) {
 extern "C" int32_t __attribute__((stdcall)) xbox_NtSetEvent(void* handle, int32_t* previous) {
     std::lock_guard lock(g_handles_mutex);
     const auto it = g_handles.find(handle);
-    if (it == g_handles.end() || !it->second.event) return static_cast<int32_t>(0xC0000008);
+    if (it == g_handles.end() || !it->second.event || it->second.event->type == 5) return static_cast<int32_t>(0xC0000008);
     const int32_t state = xbox_KeSetEvent(it->second.event.get(), 0, false);
     if (previous) *previous = state;
     return 0;
@@ -234,6 +238,15 @@ bool lookup_file_handle(void* handle, FileHandleRecord& record) {
     return true;
 }
 
+bool set_file_disposition(void* handle, bool remove) {
+    std::lock_guard lock(g_handles_mutex);
+    auto it = g_handles.find(handle);
+    if (it == g_handles.end() || it->second.file.cdrom || it->second.file.delete_path.empty())
+        return false;
+    it->second.file.remove_on_close = remove;
+    return true;
+}
+
 int close_kernel_handle(void* handle) {
     HandleRecord record{};
     {
@@ -243,8 +256,70 @@ int close_kernel_handle(void* handle) {
         record = it->second;
         g_handles.erase(it);
     }
-    if (record.thread || record.event) return 0;
-    return close(record.file.fd) == 0 ? 0 : errno;
+    if (record.thread || record.event || record.link) return 0;
+    const auto& file = record.file;
+    const int error = file.remove_on_close ? vfs_remove_open_file(file.delete_path, file.fd) : 0;
+    const int result = close(file.fd);
+    return error ? error : result == 0 ? 0 : errno;
+}
+
+
+extern "C" int32_t STD xbox_NtCreateSemaphore(void** output, void* attrs, int32_t initial, int32_t limit) {
+    if (!output || limit <= 0 || initial < 0 || initial > limit) return static_cast<int32_t>(0xc000000d);
+    if (attrs) return static_cast<int32_t>(0xc00000bb);
+    auto sem = std::make_shared<Semaphore>();
+    xbox_KeInitializeSemaphore(sem.get(), initial, limit);
+    *output = allocate_handle({nullptr, {-1, false}, {}, std::shared_ptr<Event>(sem, &sem->header)});
+    return 0;
+}
+
+extern "C" int32_t STD xbox_NtReleaseSemaphore(void* h, int32_t count, int32_t* previous) {
+    std::lock_guard lock(g_handles_mutex);
+    auto it = g_handles.find(h);
+    if (it == g_handles.end() || !it->second.event || it->second.event->type != 5)
+        return static_cast<int32_t>(0xc0000008);
+    if (count <= 0) return static_cast<int32_t>(0xc000000d);
+    auto* sem = reinterpret_cast<Semaphore*>(it->second.event.get());
+    auto old = xbox_KeReleaseSemaphore(sem, 0, count, 0);
+    if (old < 0) return old;
+    if (previous) *previous = old;
+    return 0;
+}
+
+extern "C" int32_t STD xbox_NtPulseEvent(void* h, int32_t* previous) {
+    std::lock_guard lock(g_handles_mutex);
+    auto it = g_handles.find(h);
+    if (it == g_handles.end() || !it->second.event || it->second.event->type > 1)
+        return static_cast<int32_t>(0xc0000008);
+    auto old = xbox_KePulseEvent(it->second.event.get(), 0, false);
+    if (previous) *previous = old;
+    return 0;
+}
+
+
+extern "C" int32_t STD xbox_NtOpenSymbolicLinkObject(void** out, OBJECT_ATTRIBUTES* attrs) {
+    if (!out || !attrs || attrs->RootDirectory || !attrs->ObjectName || !attrs->ObjectName->Buffer)
+        return static_cast<int32_t>(0xc000000d);
+    *out = nullptr;
+    auto name = attrs->ObjectName;
+    auto target = std::make_shared<std::string>();
+    if (!vfs_read_link(std::string(name->Buffer, name->Length), *target))
+        return static_cast<int32_t>(0xc0000034);
+    *out = allocate_handle({nullptr, {-1, false}, {}, {}, target});
+    return 0;
+}
+
+extern "C" int32_t STD xbox_NtQuerySymbolicLinkObject(void* h, STRING* out, uint32_t* length) {
+    std::lock_guard lock(g_handles_mutex);
+    auto it = g_handles.find(h);
+    if (it == g_handles.end() || !it->second.link) return static_cast<int32_t>(0xc0000008);
+    const auto& value = *it->second.link;
+    if (length) *length = value.size();
+    if (!out || !out->Buffer || value.size() > out->MaximumLength) return static_cast<int32_t>(0xc0000023);
+    std::memcpy(out->Buffer, value.data(), value.size());
+    out->Length = value.size();
+    if (out->MaximumLength > out->Length) out->Buffer[out->Length] = 0;
+    return 0;
 }
 
 } // namespace xbe::kernel

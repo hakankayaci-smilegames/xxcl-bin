@@ -1,3 +1,4 @@
+#include "ram.hpp"
 #include "ps.hpp"
 #include "handles.hpp"
 #include "kpcr.hpp"
@@ -41,8 +42,13 @@ void* start_thread(void* raw) {
     thread.ready.wait(false);
     // Guest TLS is addressed relative to StackBase. The native x86 call
     // stack remains the pthread stack, with its own guard and unwind chain.
-    std::vector<uint8_t> stack(std::max(args->stack_size, 4096u) + args->tls_size);
-    auto* top = stack.data() + stack.size();
+    // XODK places a four-byte self pointer immediately before 16-byte
+    // aligned TLS data. Keep StackBase - TlsData equal to the requested size.
+    const auto bytes = std::max(args->stack_size, 4096u);
+    std::vector<uint8_t> stack(bytes + args->tls_size + 15);
+    auto* first = stack.data() + bytes;
+    const auto padding = (0u - (reinterpret_cast<uintptr_t>(first) + sizeof(void*))) & 15u;
+    auto* top = first + padding + args->tls_size;
     auto* tls = args->tls_size ? top - args->tls_size : nullptr;
     if (args->tls_size >= sizeof(void*)) {
         void* data = tls + sizeof(void*);
@@ -52,6 +58,7 @@ void* start_thread(void* raw) {
     initialize_thread_kpcr(kpcr, thread.guest.data(), top, stack.data(), tls);
     enter_guest_thread(args->thread);
     run_guest(*args);
+    release_ram(RamUse::stack, bytes + args->tls_size);
     leave_guest_thread();
     return nullptr;
 }
@@ -66,17 +73,21 @@ extern "C" int32_t __attribute__((stdcall)) xbox_PsCreateSystemThreadEx(
     if (!handle || !start || stack_size > 0x4000000 || tls_size > 0x4000000)
         return static_cast<int32_t>(0xC000000D);
     *handle = nullptr;
+    const auto bytes = std::max(stack_size, 4096u) + tls_size;
+    if (!charge_ram(RamUse::stack, bytes)) return static_cast<int32_t>(0xC0000017);
     auto thread = std::make_shared<ThreadObject>();
     thread->suspend_count = suspended != 0;
+    const uint32_t unique = assign_thread_id(thread->guest.data());
     auto* args = new Startup{start, context, system, thread, stack_size, tls_size};
     pthread_t id;
     if (pthread_create(&id, nullptr, start_thread, args)) {
+        release_ram(RamUse::stack, bytes);
         delete args;
         return static_cast<int32_t>(0xC0000017);
     }
     pthread_detach(id);
     *handle = register_thread_handle(id, thread);
-    if (thread_id) *thread_id = *handle;
+    if (thread_id) *thread_id = reinterpret_cast<void*>(unique);
     thread->ready = true;
     thread->ready.notify_one();
     return 0;

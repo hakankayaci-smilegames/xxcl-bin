@@ -1,3 +1,4 @@
+#include "ohci.hpp"
 #include "mmio.hpp"
 #include "apu.hpp"
 
@@ -94,10 +95,11 @@ bool mmio_handle_write_fault(uintptr_t fault_address, ucontext_t* context) {
                                   fault_address < controller_base + controller_page_size;
     const uintptr_t page = fault_address & page_mask;
     const bool gpu_write = page == crtc_page || page == pfifo_page || page == pgraph_page;
-    if ((!controller_write && !gpu_write && !is_apu_address(fault_address)) || pending_write != 0 ||
+    if ((!controller_write && page != usb0 && !gpu_write && !is_apu_address(fault_address)) || pending_write != 0 ||
         (context->uc_mcontext.gregs[REG_ERR] & 0x2) == 0) {
         return false;
     }
+    if (page == usb0) prior_status = *reinterpret_cast<volatile uint32_t*>(fault_address & ~uintptr_t{3});
     if (gpu_write) prior_status = *reinterpret_cast<volatile uint32_t*>(page + 0x100);
     if (syscall(SYS_mprotect, page, controller_page_size, PROT_READ | PROT_WRITE) != 0) {
         return false;
@@ -111,7 +113,9 @@ bool mmio_handle_write_fault(uintptr_t fault_address, ucontext_t* context) {
 bool mmio_complete_write(ucontext_t* context) {
     if (pending_write == 0) return false;
 
-    if (pending_write == pfifo_page + 0x100 || pending_write == pgraph_page + 0x100) {
+    if (pending_page == usb0) {
+        ohci_write(pending_write - usb0, prior_status);
+    } else if (pending_write == pfifo_page + 0x100 || pending_write == pgraph_page + 0x100) {
         auto* status = reinterpret_cast<volatile uint32_t*>(pending_write);
         *status = prior_status & ~*status;
     } else if (pending_write == crtc_status) {

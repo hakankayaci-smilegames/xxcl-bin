@@ -1,4 +1,8 @@
 #include "vfs.hpp"
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <cerrno>
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
@@ -68,6 +72,46 @@ static std::string resolve_symbolic_links(std::string path) {
     return path;
 }
 
+bool vfs_read_link(const std::string& name, std::string& target) {
+    const auto key = link_key(name);
+    std::lock_guard lock(links_mutex);
+    if (auto it = g_symlinks.find(key); it != g_symlinks.end()) target = it->second;
+    else if (key == "d:") target = "/Device/CdRom0";
+    else if (key == "c:") target = "/Device/Harddisk0/Partition2";
+    else if (key == "e:") target = "/Device/Harddisk0/Partition1";
+    else return false;
+    std::replace(target.begin(), target.end(), '/', '\\');
+    return true;
+}
+
+// Only unlink the same regular file under a writable virtual drive.
+int vfs_remove_open_file(const std::string& host_path, int fd) {
+    const auto relative = fs::path(host_path).lexically_relative(g_host_root);
+    if (relative.empty() || (*relative.begin() != "E" && *relative.begin() != "C"))
+        return EACCES;
+    constexpr int flags = O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC | O_RDONLY;
+    int parent = open(g_host_root.c_str(), flags);
+    if (parent < 0) return errno;
+    for (const auto& component : relative.parent_path()) {
+        if (component == "..") { close(parent); return EACCES; }
+        int next = openat(parent, component.c_str(), flags);
+        int err = errno;
+        close(parent);
+        if (next < 0) return err;
+        parent = next;
+    }
+    const auto name = relative.filename();
+    struct stat actual{}, target{};
+    int error = 0;
+    if (fstat(fd, &actual) || fstatat(parent, name.c_str(), &target, AT_SYMLINK_NOFOLLOW))
+        error = errno;
+    else if (!S_ISREG(target.st_mode) || actual.st_dev != target.st_dev || actual.st_ino != target.st_ino)
+        error = EACCES;
+    else if (unlinkat(parent, name.c_str(), 0)) error = errno;
+    close(parent);
+    return error;
+}
+
 void vfs_init() {
     fs::create_directories(g_host_root / "E" / "UDATA");
     fs::create_directories(g_host_root / "E" / "TDATA");
@@ -83,7 +127,27 @@ static std::string drive_path(char drive, const std::string& relative) {
     if (!is_safe_relative_path(relative)) return {};
     const fs::path root = drive == 'D' && !g_dvd_root.empty()
         ? g_dvd_root : g_host_root / std::string(1, drive);
-    return (root / fs::path(relative)).lexically_normal().string();
+    // FATX names are case insensitive. Walk existing components and keep
+    // new filenames in their requested spelling. Never guess between aliases.
+    auto current = root;
+    for (const auto& part : fs::path(relative)) {
+        if (part == ".") continue;
+        std::error_code ec;
+        auto next = current / part;
+        if (!fs::exists(next, ec) && !ec) {
+            const auto key = link_key(part.string());
+            bool matched = false;
+            for (fs::directory_iterator it(current, ec), end; !ec && it != end; it.increment(ec)) {
+                if (link_key(it->path().filename().string()) != key) continue;
+                if (matched) return {};
+                next = it->path();
+                matched = true;
+            }
+        }
+        if (fs::is_symlink(next, ec)) return {};
+        current = next;
+    }
+    return current.lexically_normal().string();
 }
 
 void vfs_set_host_root(const std::string& root) {

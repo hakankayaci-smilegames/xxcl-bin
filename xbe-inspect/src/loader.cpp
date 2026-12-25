@@ -48,7 +48,22 @@ static void sigsegv_handler(int, siginfo_t* info, void* raw) {
     if (regs[REG_TRAPNO] == 13 && regs[REG_EIP]) {
         const auto* op = reinterpret_cast<const uint8_t*>(regs[REG_EIP]);
         switch (op[0]) {
+        case 0xFA: // CLI
+        case 0xFB: // STI
+            // XODK uses CLI/POPFD around FIFO accesses. Native userspace
+            // cannot change IF. Leave the host flags alone. This does not
+            // provide single-CPU exclusion against another guest thread.
+            ++regs[REG_EIP];
+            return;
         case 0x0F:
+            // XODK probes EBL_CR_POWERON before main. The retail CPU's
+            // 5.5x bus multiplier is encoded as 4 in bits 22..27.
+            if (op[1] == 0x32 && regs[REG_ECX] == 0x2a) {
+                regs[REG_EAX] = 4u << 22;
+                regs[REG_EDX] = 0;
+                regs[REG_EIP] += 2;
+                return;
+            }
             if (op[1] == 0x08 || op[1] == 0x09) { // INVD, WBINVD
                 regs[REG_EIP] += 2;
                 return;

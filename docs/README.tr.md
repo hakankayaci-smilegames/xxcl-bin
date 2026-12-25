@@ -8,13 +8,13 @@ XXCL, orijinal Xbox yürütülebilir dosyalarını (XBE) Linux üzerinde çalı�
 
 ## İlk görüntü
 
-NV2A komutları artık bellekteki renk ve derinlik tamponlarına yazıyor. SDL tamamlanan görüntüyü ana iş parçacığında gösteriyor. *Sega GT 2002* ile SEGA, WOW Entertainment ve Sofdec/ADX açılışları ile giriş videosu doğrulandı. Oyun daha sonra 640 × 480 **PRESS START BUTTON** ekranını çiziyor. Kumanda, yarış sahnesi ve ses çıktısı üzerindeki çalışmalar sürüyor. Video verisini oyunun kendisi okuyor ve çözüyor. Ayrıntılar [durum notunda](../STATUS.md).
+NV2A komutları artık bellekteki renk ve derinlik tamponlarına yazıyor. SDL tamamlanan görüntüyü ana iş parçacığında gösteriyor. *Sega GT 2002* ile SEGA, WOW Entertainment ve Sofdec/ADX açılışları ile giriş videosu doğrulandı. Oyun daha sonra 640 × 480 **PRESS START BUTTON** ekranını çiziyor. Enter ile **NEW GAME** ve ardından mod menüsü açılıyor. Yarış sahnesi ve ses çıkışı henüz çalışmıyor. Video verisini oyunun kendisi okuyor ve çözüyor. Ayrıntılar [durum notunda](../STATUS.md).
 
 ## Derleme ve test
 
 Paylaşılan kaynak ve derleme yollarını kullanmak için depoyu VS Code ve CMake Tools ile kök dizinden açın. [Ajan rehberi](../AGENTS.md) ve [beceriler](../.agents/README.md) depoya dahildir.
 
-Linux üzerinde 32 bit program çalıştırma desteği, multilib özellikli bir C++20 derleyicisi, CMake 3.13 veya üstü ve 32 bit SDL2 geliştirme dosyaları gerekir. Python 3 bulunduğunda CTest ilk görüntü ve yükleyici testlerini de ekler.
+Linux üzerinde 32 bit program çalıştırma desteği, multilib özellikli bir C++20 derleyicisi, CMake 3.13 veya üstü ve 32 bit SDL2 ve OpenSSL geliştirme dosyaları gerekir. Python 3 bulunduğunda CTest ilk görüntü ve yükleyici testlerini de ekler.
 
 ```bash
 cmake -S xbe-inspect -B xbe-inspect/build -DCMAKE_BUILD_TYPE=RelWithDebInfo
@@ -64,3 +64,7 @@ XXCL_CAPTURE_FRAME=/tmp/xxcl.bmp XXCL_CAPTURE_FLIP=128 XXCL_CAPTURE_NONBLACK=1 \
 ## Lisans
 
 XXCL özgür yazılımdır ve [GNU Genel Kamu Lisansı v3.0](../LICENSE) ile lisanslanmıştır. Kullanabilir, inceleyebilir, değiştirebilir ve dağıtabilirsiniz; dağıtılan her sürümün kaynak koduyla birlikte yine GPL-3.0 altında yayımlanması gerekir.
+
+## Klavye
+
+`./xxcl --controls` ile veya oyun içinde **F2** ile tuşları düzenleyebilirsin. Oklarla bir satır seç, Enter tuşuna ve ardından istediğin tuşa bas. Aynı tuş iki işleve atanırsa tuşlar yer değiştirir. Esc iptal eder, F3 varsayılanları yükler. Değişiklikler otomatik kaydedilir. Ayrıntılar için [tuş tablosuna](../README.md#keyboard-and-controller) bak.
