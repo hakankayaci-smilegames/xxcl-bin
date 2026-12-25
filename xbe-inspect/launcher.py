@@ -1,5 +1,5 @@
 """Optional desktop front end. Only the native XXCL binary reads or runs XBEs."""
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from hashlib import sha256
 import json
 import os
@@ -19,6 +19,9 @@ except ImportError:
              "Komut satırından ./xxcl dosya.xbe --run kullanılabilir.")
 
 
+from runtime_panel import Advanced, Session, apply_options, valid_options
+
+
 def xdg(name, fallback):
     folder = Path(os.environ.get(name) or fallback).expanduser()
     return (folder if folder.is_absolute() else Path(fallback).expanduser()) / "xxcl"
@@ -36,10 +39,12 @@ class Game:
     temporary: bool = False
     keyboard: bool = False
     renderer: str = "auto"
+    runtime: dict = field(default_factory=dict)
 
     def __post_init__(self):
         if (not all(isinstance(v, str) and "\0" not in v for v in (self.path, self.title, self.dvd, self.hdd))
                 or not Path(self.path).is_absolute() or not self.title
+                or not valid_options(self.runtime)
                 or not isinstance(self.renderer, str) or self.renderer not in RENDERERS
                 or not isinstance(self.temporary, bool) or not isinstance(self.keyboard, bool)):
             raise ValueError("Geçersiz oyun kaydı.")
@@ -95,7 +100,7 @@ def query(binary, *args):
 
 STYLE = """
 QWidget { color: #eef4f6; font-size: 14px; }
-QWidget#launcher, QMessageBox { background-color: #11171e; }
+QWidget#launcher, QMessageBox, QDialog { background-color: #11171e; }
 QFrame#bar, QFrame#side { background: #171f28; }
 QFrame#bar { border-bottom: 1px solid #2a3542; }
 QFrame#side { border-right: 1px solid #2a3542; }
@@ -126,6 +131,27 @@ QListWidget::item:selected { color: #9beaca; background-color: #1c3b39; }
 QListWidget:focus::item:selected { border-color: #65c3a4; }
 QCheckBox { spacing: 9px; min-height: 25px; }
 QCheckBox:focus { color: #9beaca; }
+QTabWidget::pane { background: #171f28; border: 1px solid #314052; border-radius: 7px; }
+QTabBar::tab { background: #171f28; color: #b2c0cd; padding: 10px 14px; }
+QTabBar::tab:selected { background: #1c3b39; color: #9beaca; border-bottom: 2px solid #86e7c3; }
+QSpinBox { padding: 4px 8px; background: #0e141b; border: 1px solid #344151; border-radius: 5px; }
+QPlainTextEdit { background: #0a1017; color: #bbd8da; font: 13px monospace; padding: 12px;
+                 border: 1px solid #2a394a; border-radius: 8px; selection-background-color: #276254; }
+QPlainTextEdit QScrollBar:vertical { background: #111a24; width: 9px; }
+QPlainTextEdit QScrollBar::handle:vertical { background: #456073; min-height: 22px; border-radius: 4px; }
+QPlainTextEdit QScrollBar::add-line:vertical, QPlainTextEdit QScrollBar::sub-line:vertical { height: 0; }
+QPlainTextEdit QScrollBar:horizontal { background: #111a24; height: 9px; }
+QPlainTextEdit QScrollBar::handle:horizontal { background: #456073; min-width: 22px; border-radius: 4px; }
+QPlainTextEdit QScrollBar::add-line:horizontal, QPlainTextEdit QScrollBar::sub-line:horizontal { width: 0; }
+QPlainTextEdit QScrollBar::add-page, QPlainTextEdit QScrollBar::sub-page { background: transparent; }
+QPlainTextEdit::corner { background: #111a24; }
+QFrame#metric { background: #171f28; border: 1px solid #2c3a49; border-radius: 9px; }
+QLabel#live { color: #86e7c3; font: bold 12px monospace; padding: 5px 9px;
+              background-color: #173532; border-radius: 5px; }
+QPushButton:checked { background: #334152; color: #ffc87f; }
+QSlider::groove:horizontal { height: 5px; background: #344151; }
+QSlider::sub-page:horizontal { background: #86e7c3; }
+QSlider::handle:horizontal { background: #86e7c3; width: 14px; margin: -5px 0; border-radius: 7px; }
 QToolTip { background: #2a3744; color: white; border: 1px solid #536578; padding: 4px; }
 """
 
@@ -171,7 +197,9 @@ class Launcher(QWidget):
         self.games, selected = load_library(self.library)
         self.scratch = None
         self.child = QProcess(self)
-        self.child.setProcessChannelMode(QProcess.ProcessChannelMode.ForwardedChannels)
+        self.child.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+        self.child.readyReadStandardOutput.connect(self.read_output)
+        self.game_running = False
         self.child.finished.connect(self.finished)
         self.child.errorOccurred.connect(self.process_error)
         self.setWindowTitle("XXCL")
@@ -179,7 +207,7 @@ class Launcher(QWidget):
         self.setObjectName("launcher")
         self.setStyleSheet(STYLE)
         self.setAcceptDrops(True)
-        self.resize(850, 520)
+        self.resize(960, 600)
 
         root = QVBoxLayout(self)
         root.setSpacing(0)
@@ -223,6 +251,9 @@ class Launcher(QWidget):
 
         content = QWidget()
         self.pages.addWidget(content)
+        self.session = Session()
+        self.pages.addWidget(self.session)
+        self.session.back.clicked.connect(self.return_to_library)
         body = QHBoxLayout(content)
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(0)
@@ -276,6 +307,8 @@ class Launcher(QWidget):
         self.check = button("İçe aktarmaları denetle", self.check_imports)
         self.check.setToolTip("XBE'yi çalıştırmadan eksik çekirdek işlevlerini listele.")
         actions.addWidget(self.check)
+        self.advanced = button("Gelişmiş ayarlar", self.edit_advanced)
+        actions.addWidget(self.advanced)
         actions.addStretch()
         self.start = button("▶   Başlat", self.play, "primary")
         actions.addWidget(self.start)
@@ -379,17 +412,37 @@ class Launcher(QWidget):
         self.browse_hdd.setEnabled(not game.temporary)
         self.save()
 
+    def edit_advanced(self):
+        game = self.games[self.list.currentRow()]
+        dialog = Advanced(self, game.runtime)
+        if dialog.exec():
+            game.runtime = dialog.options()
+            self.save()
+        dialog.deleteLater()
+
+    def return_to_library(self):
+        self.pages.setCurrentIndex(int(bool(self.games)))
+        self.list.setFocus()
+        self.select(self.list.currentRow())
+
+    def read_output(self):
+        data = bytes(self.child.readAllStandardOutput())
+        if self.game_running:
+            self.session.feed(data)
+        elif data and sys.stderr:
+            sys.stderr.buffer.write(data)
+
     def choose_files(self):
         files, _ = QFileDialog.getOpenFileNames(self, "Oyun ekle", "", "Xbox (*.xbe *.XBE)")
         if files:
             self.add_files(files)
 
     def dragEnterEvent(self, event):
-        if self.pages.isEnabled() and any(url.isLocalFile() for url in event.mimeData().urls()):
+        if self.pages.isEnabled() and self.pages.currentWidget() != self.session and any(url.isLocalFile() for url in event.mimeData().urls()):
             event.acceptProposedAction()
 
     def dropEvent(self, event):
-        if self.pages.isEnabled():
+        if self.pages.isEnabled() and self.pages.currentWidget() != self.session:
             self.add_files([url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()])
             event.acceptProposedAction()
 
@@ -442,6 +495,14 @@ class Launcher(QWidget):
         self.update_options()
         game = self.games[self.list.currentRow()]
         try:
+            capture = game.runtime.get("CAPTURE_FRAME")
+            if capture and not int(game.runtime.get("CAPTURE_INTERVAL", "0")) and Path(capture).exists():
+                answer = QMessageBox.question(self, "Kare yakalama",
+                                              f"Var olan dosyanın üzerine yazılsın mı?\n{capture}",
+                                              QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                              QMessageBox.StandardButton.No)
+                if answer != QMessageBox.StandardButton.Yes:
+                    return
             title = query(self.binary, "--title", game.path)
             if title != game.title:
                 game.title = title
@@ -461,11 +522,21 @@ class Launcher(QWidget):
         env = QProcessEnvironment.systemEnvironment()
         if keyboard:
             env.insert("XXCL_KEYBOARD_ONLY", "1")
+        self.game_running = "--run" in args
+        if self.game_running:
+            game = self.games[self.list.currentRow()]
+            apply_options(env, game.runtime)
+            env.insert("XXCL_STATS", "1")
+            self.session.begin(game.title)
+            self.pages.setCurrentWidget(self.session)
+            self.session.search.setFocus()
+        else:
+            self.pages.setEnabled(False)
         self.child.setProcessEnvironment(env)
-        self.pages.setEnabled(False)
         self.keys.setEnabled(False)
         self.add.setEnabled(False)
-        self.status.setText("Devam etmek için açılan pencereyi kapat.")
+        self.status.setText("Çıkmak için oyun penceresini kapat.   ·   Günlük son 2.500 satırı tutar."
+                            if self.game_running else "Devam etmek için açılan pencereyi kapat.")
         self.child.start(self.binary, args)
 
     def cleanup(self):
@@ -478,11 +549,15 @@ class Launcher(QWidget):
             self.finished(1)
 
     def finished(self, code, *_):
+        self.read_output()
+        if self.game_running:
+            self.session.finish(code)
+            self.game_running = False
         self.cleanup()
         self.pages.setEnabled(True)
         self.keys.setEnabled(True)
         self.add.setEnabled(True)
-        self.status.setText(f"XXCL hata kodu {code} ile kapandı. Terminal çıktısını kontrol et."
+        self.status.setText(f"XXCL hata kodu {code} ile kapandı. Oturum günlüğünü kontrol et."
                             if code else "Oturum kapandı.")
 
     def closeEvent(self, event):

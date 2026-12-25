@@ -18,10 +18,10 @@ As of December 2026, *Sega GT 2002* (PAL) boots from an extracted DVD directory 
 | File system (HDD, DVD, devices) | Working |
 | NV2A: PFIFO, RAMHT, DMA, clears, 2D/pretransformed draws, DXT textures | Working |
 | NV2A: general 3D (vertex programs, indexed geometry, lighting) | Not yet |
-| APU / GP DSP | Partial DSP execution and scratch DMA. Voice mixing and host audio playback are missing. |
+| APU / GP DSP | PCM16 and Xbox ADPCM voice buffers, default stereo monitor, partial DSP execution and scratch DMA. |
 | USB controller input | One virtual XID pad via USB0, keyboard or SDL controller |
 
-See the [status log](STATUS.md) (Turkish) for measurements and the [audio handoff](SESSION_HANDOFF.md#first-audible-menu-sound) for the proposed first playback milestone.
+See the [status log](STATUS.md) (Turkish) for measurements and the [audio handoff](SESSION_HANDOFF.md#first-audible-menu-sound) for playback checks and limitations.
 
 ## Requirements
 
@@ -45,6 +45,8 @@ SDL_VIDEODRIVER=dummy ctest --test-dir xbe-inspect/build --output-on-failure
 ## Usage
 
 Run **`./xxcl`** or `./xxcl --launcher` to open the Turkish desktop launcher. Choose **Oyun ekle** (Ctrl+O) or drop one or more trusted XBE files onto the window. Select a game and press **Başlat**. **İçe aktarmaları denetle** lists missing kernel imports without running the game. **Klavye** opens the key editor.
+
+**Gelişmiş ayarlar** saves volume, buffering, diagnostic traces, keymap, input replay and frame capture settings per game. Saved values override matching environment settings. **Başlat** switches the launcher to the session page with guest FPS, draw calls per second, buffered audio and output peak graphs. Freeze, filter, copy or save the visible log. The launcher retains up to 2,500 recent lines and reports skipped bursts. Close the game to review the final log and return to the library.
 
 The launcher defaults to the XBE directory for DVD data and a separate persistent HDD per XBE path under `$XDG_DATA_HOME/xxcl/hdd` (default `~/.local/share/xxcl/hdd`). Override either directory per game. **Geçici HDD kullan** uses a fresh disk and removes it after that session. Removing a list entry keeps the XBE and saves. The library lives at `$XDG_CONFIG_HOME/xxcl/library.json` (default `~/.config/xxcl/library.json`).
 
@@ -94,6 +96,10 @@ The launcher saves **SDL çizicisi** per game. **Otomatik** tries acceleration f
 
 The terminal line `[VIDEO] SDL presentation=...` identifies the actual renderer and video driver. This setting controls how SDL displays completed frames. The CPU still processes the game's NV2A commands in all three modes.
 
+### Experimental audio
+
+The launcher and CLI open the default SDL audio device when a game starts. Start with low volume. This diagnostic mix uses the first two volume sends and skips DSP effects. Missing sounds and level differences are expected. In **Gelişmiş ayarlar → Ses**, uncheck **Oyun sesini aç** to mute playback. For CLI launches set `XXCL_VP_AUDIO=0`. A larger buffer tolerates longer stalls and adds input-to-sound latency. If the device fails to open, the game continues silently. Use `SDL_AUDIODRIVER=dummy` for silent tests.
+
 ### Keyboard and controller
 
 Run `./xxcl --controls` or press **F2** in game. Use the arrows to select an action, press **Enter** and then the desired key. A key already in use swaps assignments. **Esc** cancels capture or closes the panel. **F3** restores the defaults. Changes save immediately to `$XDG_CONFIG_HOME/xxcl/keyboard.ini` or `~/.config/xxcl/keyboard.ini`. The panel sends neutral input while the game continues running.
@@ -126,7 +132,11 @@ See the [fork review](docs/FORK_REVIEW.md) for the XODK port and its limits. The
 | `XXCL_TRACE_MEMORY=1` | Log guest memory statistics when queried |
 | `XXCL_TRACE_DRAW=1` | Show state and at most 64 inline words at the first failed begin/end per channel |
 | `XXCL_TRACE_GPU=1` | Detailed PFIFO/method trace |
-| `XXCL_TRACE_APU=1` | Log APU MMIO writes |
+| `XXCL_VP_AUDIO=0` | Disable the experimental 48 kHz stereo monitor (enabled by default) |
+| `XXCL_AUDIO_VOLUME=80` | Output level in percent (0–100, default 80) |
+| `XXCL_AUDIO_BUFFER_MS=96` | Target queued audio duration (32–120 ms, default 96) |
+| `XXCL_STATS=1` | Emit guest FPS, draws/s, buffered ms, output peak, cumulative underruns and dropped blocks, and stereo frames supplied per second twice per second |
+| `XXCL_TRACE_APU=1` | Log APU MMIO, DSP stops, voice starts/stops, first source peaks and first nonzero device output |
 | `XXCL_CAPTURE_FRAME=file.bmp` | Save one presented frame as BMP |
 | `XXCL_CAPTURE_INTERVAL=N` | With a capture path, save another BMP every N flips as `path.flip.bmp` until exit. Limit run time to bound disk use. |
 | `XXCL_CAPTURE_FLIP=N` | Capture no earlier than guest flip N |

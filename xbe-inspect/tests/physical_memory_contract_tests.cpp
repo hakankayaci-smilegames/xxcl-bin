@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <future>
 
 int main() {
     void* allocation = nullptr;
@@ -19,7 +20,24 @@ int main() {
 
     auto next = xbe::kernel::physical_memory_register(allocation, 0x5000, 0x1000, 0x20000, 0x3fffffff);
     if (next != base) return 6;
-    if (!xbe::kernel::physical_memory_unregister(allocation)) return 7;
+    // An in-flight GPU packet must not block an audio lookup, but unmapping
+    // the allocation still has to wait for both device borrows to finish.
+    using namespace std::chrono_literals;
+    std::future<bool> audio, release;
+    {
+        xbe::kernel::GuestDmaAccess gpu;
+        audio = std::async(std::launch::async, [&] {
+            xbe::kernel::GuestDmaAccess dma;
+            return dma.physical(base + 0x1000, 4).size() == 4;
+        });
+        if (audio.wait_for(1s) != std::future_status::ready || !audio.get()) return 15;
+        release = std::async(std::launch::async, [&] {
+            return xbe::kernel::physical_memory_unregister(allocation);
+        });
+        if (release.wait_for(20ms) != std::future_status::timeout) return 16;
+        if (gpu.physical(base, 4).data() != allocation) return 17;
+    }
+    if (!release.get()) return 7;
     if (xbe::kernel::physical_memory_from_host(allocation) != 0) return 8;
     if (xbe::kernel::physical_memory_to_host(base, 1) != nullptr) return 9;
 

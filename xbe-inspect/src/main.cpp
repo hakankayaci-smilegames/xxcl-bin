@@ -1,3 +1,4 @@
+#include "audio/playback.hpp"
 #include "kernel/ram.hpp"
 #include "video/gamepad.hpp"
 #include "kernel/ohci.hpp"
@@ -14,6 +15,7 @@
 #include "kernel/vfs.hpp"
 #include "video/window.hpp"
 #include "xxcl_version.hpp"
+#include <cstdlib>
 #include <filesystem>
 #include <unistd.h>
 #include <iostream>
@@ -206,6 +208,9 @@ int main(int argc, char* argv[]) {
         std::cout << "[XXCL] " << title << '\n';
         if (!xbe::video::video_init_window(640, 480, title.c_str(), renderer) ||
             !xbe::kernel::nv2a_start_worker()) return 1;
+        xbe::audio::Playback playback;
+        const char* monitor = std::getenv("XXCL_VP_AUDIO");
+        if (!monitor || std::string_view(monitor) != "0") playback.open();
         if (!xbe::load_and_run(res, filepath)) {
             xbe::kernel::nv2a_stop_worker();
             return 1;
@@ -213,6 +218,10 @@ int main(int argc, char* argv[]) {
         using namespace std::chrono;
         constexpr auto period = nanoseconds(1000000000 / 60);
         auto next_frame = steady_clock::now();
+        auto last_report = next_frame;
+        const bool report = std::getenv("XXCL_STATS") != nullptr;
+        const bool trace_audio = std::getenv("XXCL_TRACE_APU") != nullptr;
+        auto last_gpu = xbe::kernel::nv2a_debug_stats();
         xbe::kernel::OhciClock usb(next_frame);
         xbe::kernel::GamepadReport pad{0,20};
         bool pad_read = false;
@@ -238,6 +247,16 @@ int main(int argc, char* argv[]) {
                 if (next_frame <= now) next_frame = now + period;
             }
             xbe::kernel::dispatch_pending_dpcs();
+            if ((report || trace_audio) && now - last_report >= milliseconds(500)) {
+                const auto gpu = xbe::kernel::nv2a_debug_stats();
+                const auto audio = playback.stats(true);
+                const auto seconds = duration<double>(now - last_report).count();
+                if (report) std::fprintf(stderr, "[STATS] fps=%.1f draws=%.0f buffer=%u peak=%u underruns=%u drops=%u rate=%.0f\n",
+                             (gpu.flips - last_gpu.flips) / seconds, (gpu.draws - last_gpu.draws) / seconds,
+                             audio.queued_ms, audio.peak, audio.underruns, audio.dropped, audio.frames / seconds);
+                last_gpu = gpu;
+                last_report = now;
+            }
             if (vblank) {
                 xbe::video::video_poll_events();
                 pad = xbe::video::poll_gamepad(pad_read);

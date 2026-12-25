@@ -18,6 +18,7 @@ add_library(xxcl_core STATIC
     src/loader.cpp
     src/kernel.cpp
     src/kernel/apu.cpp
+    src/kernel/apu_voice.cpp
     src/kernel/apu_dsp.cpp
     src/kernel/apu_dsp_dma.cpp
     src/kernel/critical_section.cpp
@@ -60,18 +61,23 @@ target_link_options(xxcl_core PUBLIC -m32)
 target_link_libraries(xxcl_core PUBLIC Threads::Threads crypto)
 
 configure_file(launcher.py launcher.py COPYONLY)
-add_executable(xbe-inspect src/main.cpp src/video/window.cpp src/video/gamepad.cpp src/video/keyboard.cpp)
+configure_file(runtime_panel.py runtime_panel.py COPYONLY)
+add_executable(xbe-inspect src/main.cpp src/audio/playback.cpp src/video/window.cpp src/video/gamepad.cpp src/video/keyboard.cpp)
 target_link_libraries(xbe-inspect PRIVATE xxcl_core SDL2)
 add_dependencies(xbe-inspect xxcl_version)
 target_include_directories(xbe-inspect PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
 if(BUILD_TESTING)
+    add_executable(audio_playback_tests tests/audio_playback_tests.cpp src/audio/playback.cpp)
+    target_link_libraries(audio_playback_tests PRIVATE xxcl_core SDL2)
+    add_test(NAME audio_playback_tests COMMAND audio_playback_tests)
     add_executable(gamepad_tests tests/gamepad_tests.cpp src/video/window.cpp src/video/gamepad.cpp src/video/keyboard.cpp)
     target_link_libraries(gamepad_tests PRIVATE xxcl_core SDL2)
     add_test(NAME gamepad_tests COMMAND gamepad_tests)
     set_tests_properties(gamepad_tests PROPERTIES TIMEOUT 8 ENVIRONMENT "SDL_VIDEODRIVER=dummy")
     foreach(test IN ITEMS
         apu_contract_tests
+        apu_voice_tests
         apu_dsp_contract_tests
         apu_dsp_dma_contract_tests
         xodk_tests

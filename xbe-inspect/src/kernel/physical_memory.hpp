@@ -1,13 +1,14 @@
 #pragma once
 
 #include <cstddef>
-#include <mutex>
+#include <shared_mutex>
 #include <span>
 #include <cstdint>
 
 namespace xbe::kernel {
 
-// Hold the registration lock while accessing a DMA allocation. A guest
+// Devices can borrow independent DMA ranges concurrently. This lock
+// protects the lifetime of the mappings, not the data in them. A guest
 // free must unregister it before unmapping the underlying pages.
 class GuestDmaAccess {
 public:
@@ -15,7 +16,7 @@ public:
     std::span<uint32_t> words(uint32_t address, size_t count) const;
     std::span<uint8_t> physical(uint32_t address, size_t bytes) const;
 private:
-    std::unique_lock<std::mutex> lock_;
+    std::shared_lock<std::shared_mutex> lock_;
 };
 
 uint32_t physical_memory_register(void* host_address, size_t size, size_t alignment,

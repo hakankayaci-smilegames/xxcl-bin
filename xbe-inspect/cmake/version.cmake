@@ -10,14 +10,14 @@ endif()
 if(revision MATCHES "^[0-9a-f]+$")
     string(APPEND VERSION "+g${revision}")
     execute_process(COMMAND git --no-optional-locks status --porcelain --untracked-files=all --
-        ":(glob)src/**/*.cpp" ":(glob)src/**/*.hpp" launcher.py CMakeLists.txt ":(glob)cmake/*.cmake"
+        ":(glob)src/**/*.cpp" ":(glob)src/**/*.hpp" launcher.py runtime_panel.py CMakeLists.txt ":(glob)cmake/*.cmake"
         WORKING_DIRECTORY "${root}" OUTPUT_VARIABLE changes ERROR_QUIET)
     if(NOT changes STREQUAL "")
         # Only fingerprint build inputs. Use paths relative to xbe-inspect so
         # the same edits in different checkouts give the same version.
         file(GLOB_RECURSE sources RELATIVE "${root}" "${root}/src/*.cpp" "${root}/src/*.hpp")
         file(GLOB config LIST_DIRECTORIES false RELATIVE "${root}"
-            "${root}/launcher.py" "${root}/CMakeLists.txt" "${root}/cmake/*.cmake")
+            "${root}/launcher.py" "${root}/runtime_panel.py" "${root}/CMakeLists.txt" "${root}/cmake/*.cmake")
         list(APPEND sources ${config})
         list(SORT sources)
         foreach(path IN LISTS sources)

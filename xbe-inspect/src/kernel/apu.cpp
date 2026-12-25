@@ -1,6 +1,7 @@
 #include "apu.hpp"
 
 #include "apu_dsp.hpp"
+#include "apu_voice.hpp"
 #include "physical_memory.hpp"
 
 #include <algorithm>
@@ -10,6 +11,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <thread>
 #include <vector>
 
@@ -35,7 +37,7 @@ constexpr size_t queue_capacity = 1024;
 constexpr size_t queue_mask = queue_capacity - 1;
 constexpr uint32_t empty_pio_free_slots = 0x80;
 constexpr uint32_t guest_page_size = 0x1000;
-constexpr auto gp_dsp_frame_period = std::chrono::microseconds(667);
+constexpr auto gp_dsp_frame_period = std::chrono::nanoseconds(1000000000 / 1500);
 
 static_assert((queue_capacity & queue_mask) == 0);
 static_assert(std::atomic<uint32_t>::is_always_lock_free);
@@ -60,6 +62,13 @@ uint32_t gp_sge_base = 0;
 uint32_t gp_max_sge = 0;
 uint32_t gp_reset_value = 0;
 ApuDspCore gp_dsp;
+ApuVoiceProcessor vp;
+std::mutex audio_mutex;
+std::array<ApuAudioBlock, apu_audio_capacity> audio_queue;
+size_t audio_target = 0;
+std::chrono::steady_clock::time_point last_audio_read;
+size_t audio_head = 0, audio_count = 0;
+unsigned audio_dropped = 0;
 std::atomic<bool> apu_worker_running{false};
 std::atomic<uint64_t> gp_dsp_instructions_executed{0};
 std::thread apu_worker;
@@ -90,20 +99,22 @@ bool dequeue_mmio_write(MmioWrite& write) {
 }
 
 bool store_sge_entry(uint32_t handle, uint32_t address) {
-    if (vp_sge_base == 0 || handle > (UINT32_MAX - vp_sge_base) / 8) return false;
+    if (vp_sge_base == 0 || (vp_sge_base & 3) || handle > (UINT32_MAX - vp_sge_base) / 8) return false;
     const uint32_t entry_physical = vp_sge_base + handle * 8;
-    auto* entry = static_cast<uint32_t*>(physical_memory_to_host(entry_physical, sizeof(uint32_t)));
-    if (!entry) {
+    GuestDmaAccess dma;
+    auto entry = dma.physical(entry_physical, sizeof(uint32_t));
+    if (entry.empty()) {
         if (std::getenv("XXCL_TRACE_APU")) {
             std::fprintf(stderr, "[APU SGE] unmapped table entry at 0x%08X (base 0x%08X handle 0x%X)\n",
                          entry_physical, vp_sge_base, handle);
         }
         return false;
     }
-    *entry = address & sge_address_mask;
+    const auto page = address & sge_address_mask;
+    std::memcpy(entry.data(), &page, sizeof(page));
     if (std::getenv("XXCL_TRACE_APU")) {
         std::fprintf(stderr, "[APU SGE] table 0x%08X[%u] = 0x%08X\n",
-                     vp_sge_base, handle, *entry);
+                     vp_sge_base, handle, page);
     }
     return true;
 }
@@ -165,6 +176,12 @@ void process_mmio_write(const MmioWrite& write) {
         current_outbuf_sge = write.value;
     } else if (write.address == vp_base + vp_current_outbuf_sge_offset) {
         store_sge_entry(current_outbuf_sge, write.value);
+    } else if (write.address == apu_base + 0x202c) {
+        vp.set_table(write.value);
+    } else if (write.address == apu_base + 0x115c) {
+        vp.notifier_base = write.value;
+    } else if (write.address >= vp_base && write.address < vp_base + 0x10000) {
+        vp.write(write.address - vp_base, write.value);
     }
 }
 
@@ -185,6 +202,12 @@ bool apu_initialize() {
     gp_max_sge = 0;
     gp_reset_value = 0;
     gp_dsp = ApuDspCore{};
+    vp = {};
+    {
+        std::lock_guard lock(audio_mutex);
+        audio_head = audio_count = audio_dropped = 0;
+        audio_target = 0;
+    }
     gp_dsp_instructions_executed.store(0, std::memory_order_relaxed);
     gp_dsp_debug_pc.store(0, std::memory_order_relaxed);
     for (auto& word : gp_dsp_debug_program_words) {
@@ -228,6 +251,43 @@ size_t apu_process_mmio_writes(size_t max_writes) {
         ++processed;
     }
     return processed;
+}
+
+void apu_render_voice_frame() {
+    const auto block = vp.mix(vp_sge_base);
+    std::lock_guard lock(audio_mutex);
+    // Keep recent audio even if the display stalls or no device is open.
+    audio_queue[(audio_head + audio_count) % audio_queue.size()] = block;
+    if (audio_count >= (audio_target ? audio_queue.size() : 64)) {
+        ++audio_dropped;
+        audio_head = (audio_head + 1) % audio_queue.size();
+    } else {
+        ++audio_count;
+    }
+}
+
+ApuQueueStats apu_audio_queue() {
+    std::lock_guard lock(audio_mutex);
+    return {audio_count, audio_dropped};
+}
+
+void apu_set_audio_target(size_t blocks) {
+    std::lock_guard lock(audio_mutex);
+    audio_target = std::min(blocks, audio_queue.size());
+    last_audio_read = std::chrono::steady_clock::now();
+}
+
+size_t apu_take_audio(std::span<ApuAudioBlock> blocks, size_t* remaining) {
+    std::lock_guard lock(audio_mutex);
+    last_audio_read = std::chrono::steady_clock::now();
+    const auto count = std::min(blocks.size(), audio_count);
+    for (auto& block : blocks.first(count)) {
+        block = audio_queue[audio_head];
+        audio_head = (audio_head + 1) % audio_queue.size();
+    }
+    audio_count -= count;
+    if (remaining) *remaining = audio_count;
+    return count;
 }
 
 size_t apu_run_gp_dsp(uint32_t instruction_budget) {
@@ -304,6 +364,20 @@ bool apu_start_worker() {
                     std::fprintf(stderr, "[APU] worker processed %zu MMIO writes\n", processed);
                     reported_queue = true;
                 }
+                // A connected device clocks the producer. Poll MMIO even when
+                // full, and resume wall time if a disconnected device stops reading.
+                bool driven, full;
+                {
+                    std::lock_guard lock(audio_mutex);
+                    driven = audio_target && std::chrono::steady_clock::now() - last_audio_read
+                                                 < std::chrono::milliseconds(200);
+                    full = audio_count >= audio_target;
+                }
+                if (driven && full) {
+                    std::this_thread::sleep_for(gp_dsp_frame_period);
+                    continue;
+                }
+                apu_render_voice_frame();
                 gp_dsp.start_frame();
                 const size_t executed = apu_run_gp_dsp(27000);
                 if (trace && !reported_execution && executed != 0) {
@@ -320,11 +394,15 @@ bool apu_start_worker() {
                                  gp_dsp.program_word(gp_dsp.program_counter() + 1),
                                  gp_dsp.program_word(gp_dsp.program_counter() + 2), executed);
                 }
-                next_frame += gp_dsp_frame_period;
-                std::this_thread::sleep_until(next_frame);
-                if (next_frame < std::chrono::steady_clock::now()) {
+                if (driven) {
                     next_frame = std::chrono::steady_clock::now();
+                    continue;
                 }
+                next_frame += gp_dsp_frame_period;
+                // Preserve the sample clock across ordinary scheduler jitter.
+                const auto now = std::chrono::steady_clock::now();
+                if (next_frame + 96 * gp_dsp_frame_period < now) next_frame = now;
+                std::this_thread::sleep_until(next_frame);
             }
         });
     } catch (...) {

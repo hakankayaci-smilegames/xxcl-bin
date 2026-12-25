@@ -8,7 +8,7 @@ XXCL, orijinal Xbox yürütülebilir dosyalarını (XBE) Linux üzerinde çalı�
 
 ## İlk görüntü
 
-NV2A komutları bellekteki renk ve derinlik tamponlarına yazıyor. SDL tamamlanan görüntüyü ana iş parçacığında gösteriyor. *Sega GT 2002* ile SEGA, WOW Entertainment ve Sofdec/ADX açılışları ile giriş videosu doğrulandı. Video verisini oyunun kendisi okuyor ve çözüyor. 640 × 480 **PRESS START BUTTON** ekranından Enter ile **NEW GAME** ve ardından mod menüsü açılıyor. Menüde gezinilebiliyor. Bir moda girerken bildirilen son hatanın nedeni henüz belirlenmedi. İndeksli 3B çizim eksik, yarış doğrulanmadı. Ses karıştırma ve çıkış henüz yok. Ayrıntılar [durum notunda](../STATUS.md) ve [ses planında](../SESSION_HANDOFF.md#first-audible-menu-sound).
+NV2A komutları bellekteki renk ve derinlik tamponlarına yazıyor. SDL tamamlanan görüntüyü ana iş parçacığında gösteriyor. *Sega GT 2002* ile SEGA, WOW Entertainment ve Sofdec/ADX açılışları ile giriş videosu doğrulandı. Video verisini oyunun kendisi okuyor ve çözüyor. 640 × 480 **PRESS START BUTTON** ekranından Enter ile **NEW GAME** ve ardından mod menüsü açılıyor. Menüde gezinilebiliyor. Bir moda girerken bildirilen son hatanın nedeni henüz belirlenmedi. İndeksli 3B çizim eksik, yarış doğrulanmadı. PCM16 ve Xbox ADPCM için deneysel stereo çıkış var. Ayrıntılar [durum notunda](../STATUS.md) ve [ses planında](../SESSION_HANDOFF.md#first-audible-menu-sound).
 
 ## Derleme ve test
 
@@ -29,6 +29,10 @@ Depo kökünde **`./xxcl`** veya `./xxcl --launcher` ile başlatıcıyı açın.
 1. **Oyun ekle** (Ctrl+O) ile bir veya birden fazla XBE seçin ya da dosyaları pencereye sürükleyin.
 2. DVD klasörü varsayılan olarak XBE’nin bulunduğu dizindir. Her oyun yolu için ayrı bir kalıcı HDD oluşturulur. Temiz bir deneme için **Geçici HDD kullan** seçeneğini işaretleyin. Geçici disk oturum sonunda silinir.
 3. **Başlat** oyunu açar. **İçe aktarmaları denetle** oyunu çalıştırmadan eksik çekirdek çağrılarını listeler. **Yalnızca klavye kullan** fiziksel kumanda taramasını atlar. Komut satırında aynı ayar `XXCL_KEYBOARD_ONLY=1` ile yapılır.
+
+**Gelişmiş ayarlar** içinde oyun başına ses düzeyini ve tamponu, ayrıntılı günlükleri, tuş düzenini, kumanda tekrarını ve BMP yakalamayı seçebilirsiniz. Kaydettiğiniz seçenekler aynı adlı ortam değişkenlerinden önceliklidir. Aralıklı yakalama açık kaldığı sürece yeni dosyalar yazılır.
+
+Oyun başladığında başlatıcıda canlı oturum ekranı açılır. Grafikler oyunun kare hızını, saniyedeki çizim sayısını, hazır ses süresini ve çıkışın tepe düzeyini gösterir. **Dondur** günlük görünümünü durdurur. Oyun ve ölçümler sürer. Son 2.500 satırı filtreleyebilir, görünen satırları kopyalayabilir veya kaydedebilirsiniz. Çok yoğun akışta atlanan satır sayısı gösterilir. Oyun kapandığında günlük ekranda kalır. **Kütüphaneye dön** ile yeni bir oyun seçebilirsiniz.
 
 Liste ve ayarlar `~/.config/xxcl/library.json` dosyasında, kalıcı diskler `~/.local/share/xxcl/hdd` altında tutulur. `XDG_CONFIG_HOME` ve `XDG_DATA_HOME` ayarları desteklenir. Listeden kaldırma oyun dosyalarını veya kayıtları silmez.
 
@@ -65,6 +69,14 @@ HDD=$(mktemp -d /tmp/xxcl-run.XXXXXX)
 - `--hdd-root` kayıt ve ayarların konumunu belirler. Varsayılan değer `./hdd`. Oyun yeniden başlatma isterse aynı HDD ile tekrar çalıştırın.
 - **F1** tanılama panelini açar ve kapatır. İlk görüntüden sonra panel kendiliğinden gizlenir. Host FPS, SDL döngüsünün hızıdır. `flips` sayacı oyunun tamamladığı tampon değişimlerini sayar.
 - `XXCL_TRACE_GPU=1` ayrıntılı FIFO kaydını, `XXCL_TRACE_APU=1` ses aygıtının MMIO yazma kaydını açar. Desteklenmeyen GPU komutu GET konumunda bekler. Desteklenmeyen çekirdek çağrısı adı ve sıra numarasıyla raporlanır.
+
+### Deneysel ses
+
+Başlatıcı ve komut satırı oyun açılırken varsayılan ses aygıtını otomatik olarak kullanır. XXCL ses kanallarını Xbox efekt işlemcisinden geçirmeden doğrudan SDL’ye verir. Bazı sesler eksik veya farklı yükseklikte olabilir. Başlatıcıda **Gelişmiş ayarlar → Ses** içinden **Oyun sesini aç** işaretini kaldırarak sesi kapatabilirsiniz. Komut satırında oyun çalıştırırken `XXCL_VP_AUDIO=0` kullanın. Ses aygıtı açılamazsa oyun sessiz devam eder.
+
+Ses seviyesi varsayılan olarak %80 (`XXCL_AUDIO_VOLUME`, 0–100), tampon 96 ms (`XXCL_AUDIO_BUFFER_MS`, 32–120) olarak ayarlanır. İlk denemeye düşük sesle başlayın. Tampon boşalması sayısı artıyorsa daha büyük tampon deneyin. Bu, tuşa basma ile ses arasındaki gecikmeyi artırabilir. `XXCL_STATS=1` ile komut satırından da yarım saniyede bir ölçüm alabilirsiniz. Boşalma ve atılan blok sayıları oturum boyunca birikir.
+
+`XXCL_TRACE_APU=1` ile `[APU VP]` satırlarında kanal numarası, ses biçimi ve ilk sinyalin tepe değeri görünür. `[AUDIO] first nonzero VP output` satırı SDL ses aygıtına sıfırdan farklı örnek iletildiğini gösterir. `SDL_AUDIODRIVER=dummy` seçildiğinde hoparlörden ses çıkmaz.
 
 ### Kare kaydetme
 

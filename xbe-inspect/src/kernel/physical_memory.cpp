@@ -17,7 +17,7 @@ struct Region {
     uint32_t physical_start;
 };
 
-std::mutex regions_mutex;
+std::shared_mutex regions_mutex;
 std::map<uintptr_t, Region> regions_by_host;
 std::map<uint32_t, Region> regions_by_physical;
 
@@ -87,7 +87,7 @@ std::span<uint32_t> GuestDmaAccess::words(uint32_t address, size_t count) const 
 uint32_t physical_memory_register(void* host_address, size_t size, size_t alignment,
                                   uint32_t lowest_address, uint32_t highest_address) {
     if (!host_address || !size) return 0;
-    std::lock_guard<std::mutex> lock(regions_mutex);
+    std::lock_guard lock(regions_mutex);
     const uintptr_t start = reinterpret_cast<uintptr_t>(host_address);
     auto existing = regions_by_host.find(start);
     if (existing != regions_by_host.end()) {
@@ -104,7 +104,7 @@ uint32_t physical_memory_register(void* host_address, size_t size, size_t alignm
 uint32_t physical_memory_map_page(void* host_address) {
     if (!host_address) return 0;
     const uintptr_t page_start = reinterpret_cast<uintptr_t>(host_address) & ~(guest_page_size - 1);
-    std::lock_guard<std::mutex> lock(regions_mutex);
+    std::lock_guard lock(regions_mutex);
     const uint32_t existing = host_to_physical_locked(page_start);
     if (existing != 0) return existing;
     return allocate_physical_locked(page_start, guest_page_size, guest_page_size,
@@ -113,7 +113,7 @@ uint32_t physical_memory_map_page(void* host_address) {
 
 uint32_t physical_memory_from_host(const void* host_address) {
     if (!host_address) return 0;
-    std::lock_guard<std::mutex> lock(regions_mutex);
+    std::shared_lock lock(regions_mutex);
     return host_to_physical_locked(reinterpret_cast<uintptr_t>(host_address));
 }
 
@@ -136,7 +136,7 @@ void* physical_memory_to_host_dma_alias(uint32_t dma_address, size_t size) {
     constexpr uint32_t dma_address_mask = 0x0fffffffu;
     if (size == 0 || dma_address > dma_address_mask || size > 0x10000000u) return nullptr;
 
-    std::lock_guard<std::mutex> lock(regions_mutex);
+    std::shared_lock lock(regions_mutex);
     void* match = nullptr;
     for (const auto& [host_start, region] : regions_by_host) {
         const auto alias_start = static_cast<uint32_t>(host_start & dma_address_mask);
@@ -150,7 +150,7 @@ void* physical_memory_to_host_dma_alias(uint32_t dma_address, size_t size) {
 
 bool physical_memory_unregister(void* host_address) {
     if (!host_address) return false;
-    std::lock_guard<std::mutex> lock(regions_mutex);
+    std::lock_guard lock(regions_mutex);
     auto it = regions_by_host.find(reinterpret_cast<uintptr_t>(host_address));
     if (it == regions_by_host.end()) return false;
     regions_by_physical.erase(it->second.physical_start);

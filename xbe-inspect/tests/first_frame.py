@@ -119,7 +119,8 @@ def verify(executable):
         root = Path(folder)
         guest, capture = root / "watch.xbe", root / "output.bmp"
         make_xbe(guest)
-        env = dict(os.environ, SDL_VIDEODRIVER="dummy", XXCL_CAPTURE_FRAME=str(capture))
+        env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy",
+                   XXCL_CAPTURE_FRAME=str(capture))
         env.pop("XXCL_CAPTURE_FLIP", None)
         env.pop("XXCL_CAPTURE_DRAW", None)
         with subprocess.Popen([executable, guest, "--run", "--hdd-root", root / "hdd"], env=env) as process:

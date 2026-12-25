@@ -6,6 +6,9 @@ import subprocess
 import sys
 import tempfile
 
+os.environ["SDL_AUDIODRIVER"] = "dummy"
+os.environ.pop("XXCL_VP_AUDIO", None)
+
 
 def fixture(debug=False):
     data = bytearray(8192)
@@ -121,6 +124,29 @@ with tempfile.TemporaryDirectory(prefix="xxcl-loader-") as folder:
     xodk_guest(root)
     missing = root / "missing.xbe"
     missing.write_bytes(fixture())
+    # Reach the guest with default audio, explicit mute, or a missing device.
+    for mode, driver, expected in [(None, "dummy", b"driver=dummy"),
+                                   ("0", "dummy", None),
+                                   ("1", "dummy", b"driver=dummy"),
+                                   (None, "missing-xxcl-driver", b"unavailable")]:
+        env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER=driver)
+        env.pop("XXCL_AUDIO_VOLUME", None)
+        env.pop("XXCL_AUDIO_BUFFER_MS", None)
+        if mode is not None:
+            env["XXCL_VP_AUDIO"] = mode
+        if mode == "1":
+            # Reject partial numeric parses and values outside the queue capacity.
+            env.update(XXCL_AUDIO_VOLUME="5oops", XXCL_AUDIO_BUFFER_MS="999999")
+        result = subprocess.run([sys.argv[1], missing, "--run", "--hdd-root", root / "hdd"],
+                                capture_output=True, timeout=4, env=env)
+        assert result.returncode == 1 and b"ORDINAL] 398" in result.stderr
+        audio = [line for line in result.stderr.splitlines() if b"[AUDIO]" in line]
+        if expected is None:
+            assert not audio, audio
+        else:
+            assert any(expected in line for line in audio), (mode, driver, audio)
+            if driver == "dummy":
+                assert any(b"buffer=96ms volume=80%" in line for line in audio), audio
     # The dummy driver provides only software. The guest calls ordinal 398
     # immediately, so we can distinguish execution from a startup failure.
     for options in (["auto"], ["software"], ["accelerated"], ["unknown"], []):
