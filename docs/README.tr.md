@@ -8,7 +8,7 @@ XXCL, orijinal Xbox yürütülebilir dosyalarını (XBE) Linux üzerinde çalı�
 
 ## İlk görüntü
 
-NV2A komutları artık bellekteki renk ve derinlik tamponlarına yazıyor. SDL tamamlanan görüntüyü ana iş parçacığında gösteriyor. *Sega GT 2002* ile SEGA, WOW Entertainment ve Sofdec/ADX açılışları ile giriş videosu doğrulandı. Oyun daha sonra 640 × 480 **PRESS START BUTTON** ekranını çiziyor. Enter ile **NEW GAME** ve ardından mod menüsü açılıyor. Yarış sahnesi ve ses çıkışı henüz çalışmıyor. Video verisini oyunun kendisi okuyor ve çözüyor. Ayrıntılar [durum notunda](../STATUS.md).
+NV2A komutları bellekteki renk ve derinlik tamponlarına yazıyor. SDL tamamlanan görüntüyü ana iş parçacığında gösteriyor. *Sega GT 2002* ile SEGA, WOW Entertainment ve Sofdec/ADX açılışları ile giriş videosu doğrulandı. Video verisini oyunun kendisi okuyor ve çözüyor. 640 × 480 **PRESS START BUTTON** ekranından Enter ile **NEW GAME** ve ardından mod menüsü açılıyor. Menüde gezinilebiliyor. Bir moda girerken bildirilen son hatanın nedeni henüz belirlenmedi. İndeksli 3B çizim eksik, yarış doğrulanmadı. Ses karıştırma ve çıkış henüz yok. Ayrıntılar [durum notunda](../STATUS.md) ve [ses planında](../SESSION_HANDOFF.md#first-audible-menu-sound).
 
 ## Derleme ve test
 
@@ -19,7 +19,7 @@ Linux üzerinde 32 bit program çalıştırma desteği, multilib özellikli bir 
 ```bash
 cmake -S xbe-inspect -B xbe-inspect/build -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build xbe-inspect/build -j"$(nproc)"
-ctest --test-dir xbe-inspect/build --output-on-failure
+SDL_VIDEODRIVER=dummy ctest --test-dir xbe-inspect/build --output-on-failure
 ```
 
 ### Başlatıcı ve sürüm
@@ -50,6 +50,8 @@ python3 xbe-inspect/tests/first_frame.py --write xbe-inspect/build/night-watch.x
 ```bash
 ./xxcl --play "/path/to/game/default.xbe"
 ```
+
+Başlatıcı **SDL çizicisi** seçimini her oyun için ayrı saklar. **Otomatik** (`auto`, varsayılan) önce donanım hızlandırmasını dener, gerekirse yazılıma geçer. **Donanım hızlandırmalı** (`accelerated`) ve **Yazılım** (`software`) seçeneklerinde istenen kip kullanılamıyorsa oyun başlamadan hata verilir. Ekran sorunlarını araştırmak için `./xxcl --play "/path/to/game/default.xbe" --renderer software` komutunu deneyin. Terminaldeki `[VIDEO] SDL presentation=...` satırı kullanılan çiziciyi ve sürücüyü gösterir. Seçim yalnızca tamamlanan karelerin sunumunu etkiler. NV2A komutlarını her kipte CPU işler.
 
 Kalıcı kayıtlar veya özel dizinler için aşağıdaki eski komutu kullanın.
 

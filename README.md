@@ -10,7 +10,7 @@ XXCL is an experimental compatibility layer that runs original Xbox executables 
 
 ## Status
 
-As of December 2026, a retail title (*Sega GT 2002*, PAL) boots from an extracted DVD directory through its publisher logos, the Sofdec/ADX splash and the full-motion intro video, and accepts Start at the 640 × 480 title screen. Confirming **NEW GAME** reaches the mode menu. Indexed 3D draws still block further progress. Every frame is produced by the game's own NV2A command stream and presented through SDL2.
+As of December 2026, *Sega GT 2002* (PAL) boots from an extracted DVD directory through its logos, Sofdec/ADX splash and intro video. It accepts Start at the 640 × 480 title screen. Confirming **NEW GAME** reaches the mode menu, where you can navigate between options. Entering a mode can still fail. The cause of the latest report is unresolved. Indexed 3D rendering remains incomplete and racing is unverified.
 
 | Area | State |
 | --- | --- |
@@ -18,10 +18,10 @@ As of December 2026, a retail title (*Sega GT 2002*, PAL) boots from an extracte
 | File system (HDD, DVD, devices) | Working |
 | NV2A: PFIFO, RAMHT, DMA, clears, 2D/pretransformed draws, DXT textures | Working |
 | NV2A: general 3D (vertex programs, indexed geometry, lighting) | Not yet |
-| APU / GP DSP | Boots past startup, no audible output yet |
+| APU / GP DSP | Partial DSP execution and scratch DMA. Voice mixing and host audio playback are missing. |
 | USB controller input | One virtual XID pad via USB0, keyboard or SDL controller |
 
-Details, measurements and known issues: [STATUS.md](STATUS.md) (Turkish).
+See the [status log](STATUS.md) (Turkish) for measurements and the [audio handoff](SESSION_HANDOFF.md#first-audible-menu-sound) for the proposed first playback milestone.
 
 ## Requirements
 
@@ -39,7 +39,7 @@ Open the repository root in VS Code with CMake Tools to use the shared source an
 ```bash
 cmake -S xbe-inspect -B xbe-inspect/build -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build xbe-inspect/build -j"$(nproc)"
-ctest --test-dir xbe-inspect/build --output-on-failure
+SDL_VIDEODRIVER=dummy ctest --test-dir xbe-inspect/build --output-on-failure
 ```
 
 ## Usage
@@ -78,10 +78,21 @@ XBE="/path/to/game/default.xbe"
 | --- | --- |
 | `--check-imports` | List missing ordinals without executing guest code. Exit 0 means all resolve, 2 means missing imports, 1 means an error. |
 | `--run` | Execute the XBE (otherwise only inspect it) |
+| `--renderer MODE` | Select SDL presentation using `auto` (default), `accelerated` or `software` |
 | `--dvd-root DIR` | Read-only root of the `D:` drive. Defaults to `D` inside the HDD root |
 | `--hdd-root DIR` | Root for saves and settings. Defaults to `./hdd`. Use a fresh directory for tests |
 
 Press **F1** to toggle the diagnostics overlay (host FPS and guest `flips`). Unsupported GPU methods stop at their GET position and unimplemented kernel calls are reported by name and ordinal.
+
+### Choosing a renderer
+
+The launcher saves **SDL çizicisi** per game. **Otomatik** tries acceleration first and falls back to software. **Donanım hızlandırmalı** and **Yazılım** require the selected mode. If it is unavailable, startup stops before guest execution. Use software for a headless run or to investigate display problems.
+
+```bash
+./xxcl --play "/path/to/game/default.xbe" --renderer software
+```
+
+The terminal line `[VIDEO] SDL presentation=...` identifies the actual renderer and video driver. This setting controls how SDL displays completed frames. The CPU still processes the game's NV2A commands in all three modes.
 
 ### Keyboard and controller
 

@@ -26,6 +26,8 @@ XXCL runs trusted i386 XBE machine code in the host process. Kernel exports impl
 
 CMake copies `launcher.py` beside the executable. With no arguments or `--launcher`, the native binary starts the host Python/PyQt6 interface. The launcher uses `--title`, `--version` and `--check-imports` for inspection. Each game runs in a separate native process with explicit DVD and HDD arguments. The launcher owns the XDG library and temporary disk lifetime. Only the native parser decodes the XBE certificate.
 
+The version 1 library stores an optional `renderer` per game. Older entries default to `auto`. The launcher passes `--renderer MODE` to the native process. The shell's `--play` shortcut forwards arguments after the XBE path. The standalone keyboard editor always uses automatic presentation.
+
 `cmake/version.cmake` generates the version header on build from the CMake project version, optional Git revision and a fingerprint of edited build inputs. The same code appears in the launcher, SDL caption and CLI.
 
 ## Native execution
@@ -56,13 +58,19 @@ The main loop samples SDL on the main thread. A monotonic clock advances USB in 
 4. Sampling covers base-level swizzled or pitched 32-bit color, swizzled alpha, [DXT1](https://learn.microsoft.com/en-us/windows/win32/direct3d9/opaque-and-1-bit-alpha-textures), [DXT3 and DXT5](https://learn.microsoft.com/en-us/windows/win32/direct3d9/textures-with-alpha-channels). Pitched textures use texel coordinates. The other formats use normalized coordinates. Arbitrary vertex programs, combiners, lighting, mip selection and indexed 3D geometry are outside this path.
 5. A flip copies the pending surface to an owned ARGB snapshot. Single-buffer clients can publish on completion of a submission. Vblank releases flip stalls. The worker exchanges only the latest completed image with the main thread. SDL performs upload, presentation and optional readback before the diagnostic overlay. Host FPS and guest flips measure different work.
 
-The CPU rasterizer batches eligible rows with SSE2, decodes four-row DXT bands and retains scalar paths for tails and unsupported states. SDL requests accelerated presentation with a software fallback. Reusable frame buffers and idle redraw suppression reduce copying.
+The CPU rasterizer batches eligible rows with SSE2, decodes four-row DXT bands and retains scalar paths for tails and unsupported states. Reusable frame buffers and idle redraw suppression reduce copying. Renderer selection applies only to SDL presentation. In `auto`, SDL tries acceleration and falls back to software. Explicit `accelerated` and `software` requests require matching SDL renderer flags. The main thread checks the flags and logs the backend and video driver before starting the guest.
+
+On `SDL_QUIT`, `video_poll_events()` stops both workers, prints DSP and FIFO statistics, then logs the window closure before SDL teardown. Equal GET and PUT mean the sampled FIFO has no outstanding words at that instant. `Nv2aFifoObserver` increments `PENDING` whenever it observes a changed GET/PUT pair with unequal values. `LAST` records the last such pair. Neither field measures the current queue depth.
 
 The [NV2A method definitions](https://github.com/XboxDev/nxdk/blob/master/lib/pbkit/nv_regs.h) are a reference for register values. Several state setters only retain their values. A successful register write alone does not establish that a draw mode is supported.
 
 ## Audio and MMIO
 
-The loader traps writes to selected protected pages and single-steps the original instruction. Keep signal handlers free of locks, allocation and device callbacks into guest code. The APU consumes queued writes outside the handler. SGE paths validate the descriptor window and pages before copying. The GP DSP bootstraps from guest scratch data. Live changes to the SGE limit allow a pending DMA to retry. Its frame budget approximates 32 samples at 48 kHz and is not cycle accurate. Use the [DSP56300 manual](https://www.nxp.com/docs/en/reference-manual/DSP56300FM.pdf) for opcode behavior. A completed startup wait does not establish audio output.
+The loader traps writes to selected protected pages and single-steps the original instruction. Keep signal handlers free of locks, allocation and device callbacks into guest code. `mmio_complete_write()` queues APU writes. The worker drains them in `apu.cpp`, updates voice processor (VP) scatter/gather entries and bootstraps the global processor (GP) DSP from guest scratch memory. It signals a frame roughly every 667 µs and runs up to 27,000 instructions per iteration. This approximates 32 samples at 48 kHz. Timing is not cycle accurate.
+
+`apu_dsp_dma.cpp` parses descriptors. The transfer callback in `apu_dsp.cpp` accepts scratch buffers `0xE` and `0xF` only. FIFO IDs 0–3 reach the callback but are rejected. Scratch transfers validate the descriptor window and mapped pages before copying. Live changes to the scatter/gather limit allow a pending DMA to retry.
+
+XXCL has no active voice mixer, VP feed into the GP mix buffer, encode processor, AC’97 playback or SDL audio device. The [proposed audio work](SESSION_HANDOFF.md#first-audible-menu-sound) starts with tracing VP commands. The APU worker would produce sample blocks and the main thread would own SDL playback. See the [Xbox APU overview](https://xboxdevwiki.net/APU) and [DSP56300 manual](https://www.nxp.com/docs/en/reference-manual/DSP56300FM.pdf).
 
 ## Verification
 
@@ -79,9 +87,9 @@ See [README](README.md) for build and launch commands and [STATUS](STATUS.md) fo
 | `apu_contract_tests`, `apu_dsp_contract_tests`, `apu_dsp_dma_contract_tests` | APU queues, DSP opcodes and SGE DMA |
 | `nv2a_contract_tests`, `nv2a_graphics_tests` | PFIFO, RAMHT, DMA objects, clears, drawing and textures |
 | `nv2a_dxt_tests`, `nv2a_scanline_tests` | DXT decoding, scalar pixel comparisons, masks, depth and clipped blits |
-| `launcher_contract.py` | Optional offscreen PyQt6 library, launch and temporary disk test |
+| `launcher_contract.py` | Optional offscreen PyQt6 library, per-game renderer persistence, child arguments, launch and temporary disk cleanup |
 | `first_frame.py` | Generated XBE end to end: native CPU, DMA, PFIFO, graphics, SDL presentation and pixel readback |
-| `loader_contract.py` | Retail and debug headers, large import tables, malformed sections |
+| `loader_contract.py` | Retail and debug headers, large import tables, malformed sections, dummy-driver renderer selection and rejection before guest entry |
 
 C++ tests link `xxcl_core` directly. The Python tests run only when CMake finds Python 3. Add new contract tests to the test list in `xbe-inspect/CMakeLists.txt`.
 

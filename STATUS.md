@@ -2,8 +2,17 @@
 
 ## 25 Aralık 2026
 
+### Son oturum
+
+- *Sega GT 2002* ana menüsünde gezinme yeniden doğrulandı. Kullanıcı bir moda girerken çökme bildirdi. Son kayıtta 27.146 çizim ve 2.510 tampon değişimi var. Kapanış anında `GET=PUT=0486D188`, `STATUS=00000010`. `PENDING=5804` geçmişte GET ve PUT farklıyken gözlenen değişikliklerin toplamıdır. `[VIDEO] Pencere kapatildi.` satırını SDL kapanış yordamı yazıyor. Kesitte hata sinyali veya engellenmiş GPU komutu görünmüyor. Çökmenin nedeni açık.
+- Önceki ayrı denemelerde başlatıcıyla OpenGL, doğrudan yazılım ve ekransız çalıştırma sırasında `DSOUND` içinde `SIGSEGV` görüldü (`EIP=0x001662DE`, erişim adresi `0x12`). Son menü sorununun aynı hatadan kaynaklandığı doğrulanmadı.
+- Wayland üzerinde hem `--renderer accelerated` (OpenGL) hem de `--renderer software` ile kare üretildi. Başlatıcı **SDL çizicisi** seçimini oyun başına saklıyor. Varsayılan `auto`. RelWithDebInfo ile 20/20 test geçti. Yeni kontroller çizici seçimini, geçersiz seçeneklerin reddini ve başlatıcının seçimi kaydedip oyuna iletmesini kapsıyor.
+- Son kayıtta GP DSP 330.172 komut sonrasında `PC=0x174` konumundaydı. Ses karıştırma ve çıkış hâlâ eksik. [Ses planı](SESSION_HANDOFF.md#first-audible-menu-sound) önce ses kanalı komutlarının izlenmesini öneriyor. Bu oturumda ses kodu değişmedi.
+
+### Başlatıcı ve görüntü
+
 - `./xxcl` ile oyun listesi, başlatma seçenekleri ve sürüm kodu açılır. Pencere başlığı oyun adını ve sürümü gösterir. F1 ve F2 kısayolları korunur. [Başlatıcı kılavuzu](docs/README.tr.md#başlatıcı-ve-sürüm) ayarları açıklar.
-- RelWithDebInfo ile 20/20 test geçti. Başlatıcı testi üretilen Night Watch XBE’siyle listeyi yeniden açmayı, oyun başlatmayı ve geçici HDD temizliğini doğruladı.
+- Başlatıcı testi üretilen Night Watch XBE’siyle listeyi yeniden açmayı, oyun başlatmayı ve geçici HDD temizliğini doğruladı.
 - NV2A çiziminde SSE2, dört satırlık DXT çözme ve toplamsal alfa karışımı kullanılıyor. SDL hızlandırılmış sunumu destekliyor. Save/Load geçişindeki önceki çizim engeli aşıldı. Düşük kare hızında kısa tuş vuruşları hâlâ kaçabiliyor. İndeksli 3B çizim ve ses sorunları açık.
 
 ## 22 Aralık 2026
